@@ -1,8 +1,9 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { CalendarDays } from "lucide-react";
 import type { CalendarStatsResult, StatSeries } from "../api";
 import { Spinner } from "./ui";
-import { formatNumber, formatTokenCount } from "../utils";
+import { cacheHitRate, formatNumber, formatTokenCount } from "../utils";
 
 type ActivityMetric = "tokens" | "requests";
 
@@ -16,9 +17,28 @@ interface YearActivityPanelProps {
   onRetry: () => void;
 }
 
+interface HeatmapTooltip {
+  day: string;
+  left: number;
+  top: number;
+  placement: "above" | "below";
+}
+
+const TOOLTIP_WIDTH = 228;
+const TOOLTIP_EDGE = 8;
+
 function activityValue(metric: ActivityMetric, point?: StatSeries): number {
   if (!point) return 0;
   return metric === "tokens" ? point.total_tokens : point.requests;
+}
+
+function activityDateLabel(day: string): string {
+  const [year, month, date] = day.split("-").map(Number);
+  if (!year || !month || !date) return day;
+  const weekday = new Intl.DateTimeFormat("zh-CN", { weekday: "short", timeZone: "UTC" }).format(
+    new Date(Date.UTC(year, month - 1, date)),
+  );
+  return `${day} ${weekday}`;
 }
 
 function heatLevel(value: number, max: number): number {
@@ -36,6 +56,7 @@ export function YearActivityPanel({
   onRetry,
 }: YearActivityPanelProps) {
   const [metric, setMetric] = useState<ActivityMetric>("tokens");
+  const [tooltip, setTooltip] = useState<HeatmapTooltip | null>(null);
   const series = data?.series ?? [];
   const seriesMap = useMemo(() => new Map(series.map((point) => [point.day, point])), [series]);
   const maxValue = useMemo(
@@ -77,6 +98,37 @@ export function YearActivityPanel({
   const contentWidth = calendar.weeks * 12 + Math.max(0, calendar.weeks - 1) * 3;
   const totalLabel =
     metric === "tokens" ? `${formatTokenCount(total)} tokens` : `${formatNumber(total)} 次请求`;
+  const hoveredPoint = tooltip ? seriesMap.get(tooltip.day) : undefined;
+
+  useEffect(() => {
+    setTooltip(null);
+  }, [year, data]);
+
+  useEffect(() => {
+    if (!tooltip) return;
+    const hideTooltip = () => setTooltip(null);
+    window.addEventListener("scroll", hideTooltip, true);
+    window.addEventListener("resize", hideTooltip);
+    return () => {
+      window.removeEventListener("scroll", hideTooltip, true);
+      window.removeEventListener("resize", hideTooltip);
+    };
+  }, [tooltip]);
+
+  const showTooltip = (day: string, target: HTMLElement) => {
+    const rect = target.getBoundingClientRect();
+    const tooltipWidth = Math.min(TOOLTIP_WIDTH, window.innerWidth - TOOLTIP_EDGE * 2);
+    const halfWidth = tooltipWidth / 2;
+    const center = rect.left + rect.width / 2;
+    const left = Math.min(window.innerWidth - TOOLTIP_EDGE - halfWidth, Math.max(TOOLTIP_EDGE + halfWidth, center));
+    const placement = rect.top >= 160 ? "above" : "below";
+    setTooltip({
+      day,
+      left,
+      top: placement === "above" ? rect.top - 8 : rect.bottom + 8,
+      placement,
+    });
+  };
 
   return (
     <section className="panel year-activity-panel">
@@ -156,16 +208,14 @@ export function YearActivityPanel({
                     role="img"
                     aria-label={`${year} 年每日 ${metric === "tokens" ? "Token 用量" : "请求数"}`}
                     style={{ gridTemplateColumns: `repeat(${calendar.weeks}, 12px)` }}
+                    onPointerLeave={() => setTooltip(null)}
                   >
                     {calendar.cells.map((cell, index) => (
                       <span
                         key={cell.day ?? `empty-${index}`}
                         className={`heatmap-cell${cell.day ? ` heat-level-${cell.level}` : ""}`}
-                        title={
-                          cell.day
-                            ? `${cell.day}：${metric === "tokens" ? `${formatNumber(cell.value)} tokens` : `${formatNumber(cell.value)} 次请求`}`
-                            : undefined
-                        }
+                        data-day={cell.day ?? undefined}
+                        onPointerEnter={cell.day ? (event) => showTooltip(cell.day!, event.currentTarget) : undefined}
                       />
                     ))}
                   </div>
@@ -185,6 +235,30 @@ export function YearActivityPanel({
           </div>
         </>
       )}
+      {tooltip &&
+        createPortal(
+          <div
+            id="year-activity-tooltip"
+            className={`heatmap-tooltip heatmap-tooltip-${tooltip.placement}`}
+            role="tooltip"
+            style={{ left: tooltip.left, top: tooltip.top }}
+          >
+            <div className="heatmap-tooltip-title">{activityDateLabel(tooltip.day)}</div>
+            <div className="heatmap-tooltip-row">
+              <span><i style={{ background: "#16a34a" }} />Token 总量</span>
+              <strong>{formatTokenCount(hoveredPoint?.total_tokens ?? 0)}</strong>
+            </div>
+            <div className="heatmap-tooltip-row">
+              <span><i style={{ background: "#7c3aed" }} />请求数</span>
+              <strong>{formatNumber(hoveredPoint?.requests ?? 0)}</strong>
+            </div>
+            <div className="heatmap-tooltip-row">
+              <span><i style={{ background: "#f59e0b" }} />缓存命中率</span>
+              <strong>{hoveredPoint ? cacheHitRate(hoveredPoint) : "—"}</strong>
+            </div>
+          </div>,
+          document.body,
+        )}
     </section>
   );
 }
