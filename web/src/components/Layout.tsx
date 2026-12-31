@@ -42,6 +42,7 @@ export function Layout() {
   const location = useLocation();
   const title = currentTitle(location.pathname);
   const username = state?.username ?? "admin";
+  const version = state?.version || "dev";
 
   return (
     <div className="app-shell">
@@ -50,9 +51,10 @@ export function Layout() {
           <div className="brand-mark">
             <Hexagon size={22} strokeWidth={2.4} />
           </div>
-          <div>
+          <div className="brand-copy">
             <div className="brand-name">LLM Gateway</div>
             <div className="brand-sub">private relay console</div>
+            <span className="version-badge" title="当前部署版本">{version}</span>
           </div>
         </div>
 

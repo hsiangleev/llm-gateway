@@ -24,7 +24,9 @@ import (
 	"llm-gateway/web"
 )
 
-const Version = "0.1.0"
+// Version is overridden at build time with -X. Tagged Docker releases inject
+// the Git tag (for example "v1.2.3"); local builds show "dev".
+var Version = "dev"
 
 type Server struct {
 	cfg       config.Config

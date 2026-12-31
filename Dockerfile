@@ -15,7 +15,8 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 COPY --from=web-builder /src/web/dist ./web/dist
-RUN go build -trimpath -ldflags="-s -w" -o /out/gateway ./cmd/gateway
+ARG VERSION=dev
+RUN go build -trimpath -ldflags="-s -w -X llm-gateway/internal/server.Version=${VERSION}" -o /out/gateway ./cmd/gateway
 
 FROM alpine:3.22
 RUN apk add --no-cache ca-certificates tzdata wget \

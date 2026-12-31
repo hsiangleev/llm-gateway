@@ -2,6 +2,7 @@ export interface AuthState {
   authenticated: boolean;
   stage: "none" | "pending_totp" | "pending_setup" | "active";
   username?: string;
+  version: string;
   totp_enabled: boolean;
   session_expires_at?: number;
   trust_expires_at?: number;

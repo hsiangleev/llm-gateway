@@ -34,6 +34,7 @@ type authState struct {
 	Authenticated          bool   `json:"authenticated"`
 	Stage                  string `json:"stage"`
 	Username               string `json:"username,omitempty"`
+	Version                string `json:"version"`
 	TOTPEnabled            bool   `json:"totp_enabled"`
 	SessionExpiresAt       *int64 `json:"session_expires_at,omitempty"`
 	TrustExpiresAt         *int64 `json:"trust_expires_at,omitempty"`
@@ -121,7 +122,7 @@ func (s *Server) currentTrust(r *http.Request) *store.TrustedDevice {
 }
 
 func (s *Server) buildAuthState(ctx context.Context, sess *store.Session, trust *store.TrustedDevice, admin *store.Admin) authState {
-	st := authState{Stage: "none"}
+	st := authState{Stage: "none", Version: Version}
 	if admin != nil {
 		st.TOTPEnabled = admin.TOTPEnabled
 	}

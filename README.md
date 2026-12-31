@@ -1,6 +1,6 @@
 # LLM Gateway
 
-[![Publish Docker image](https://github.com/hsiangleev/llm-gateway/actions/workflows/docker-publish.yml/badge.svg)](https://github.com/hsiangleev/llm-gateway/actions/workflows/docker-publish.yml)
+[![CI and Docker release](https://github.com/hsiangleev/llm-gateway/actions/workflows/docker-publish.yml/badge.svg)](https://github.com/hsiangleev/llm-gateway/actions/workflows/docker-publish.yml)
 [![Docker Hub](https://img.shields.io/badge/docker%20hub-hsiangleev%2Fllm--gateway-2496ED?logo=docker&logoColor=white)](https://hub.docker.com/r/hsiangleev/llm-gateway)
 
 一个面向个人使用的轻量 LLM API 网关：只做常用的事，把多个 OpenAI 兼容上游收进一个地址和一个简单的管理后台。
@@ -177,12 +177,14 @@ docker compose ps
 
 Workflow 文件：[`.github/workflows/docker-publish.yml`](.github/workflows/docker-publish.yml)
 
+**发布策略：只有推送 `vX.Y.Z` 形式的 Git tag 才会构建并发布 Docker 镜像。普通分支提交和 Pull Request 只运行测试，不推送镜像。**
+
 触发规则：
 
-- 推送到 `dev` 或 `main` 分支：运行测试，通过后发布镜像
-- 推送 `v*` 版本标签：运行测试，通过后发布版本标签
-- Pull Request：只运行测试和构建检查，不推送镜像
-- 也可以从 GitHub Actions 页面手动运行 `workflow_dispatch`
+- 推送到 `dev` 或 `main` 分支、或创建 Pull Request：只运行测试和构建检查
+- 推送版本标签（例如 `v1.2.3`）：测试通过后校验 tag、构建并推送镜像
+- 不提供手动发布入口，必须通过 Git tag 发布
+- tag 必须是 `v1.2.3` 这种稳定的三段式版本号；其它形式会校验失败，不会推送
 
 发布流程会先执行：
 
@@ -191,15 +193,16 @@ Workflow 文件：[`.github/workflows/docker-publish.yml`](.github/workflows/doc
 - `go vet ./...`
 - `govulncheck ./...`
 
-全部通过后才会登录 Docker Hub 并推送镜像。
+测试任务全部通过后，发布任务会校验 tag，然后把 Git tag 注入二进制版本号，登录 Docker Hub 并推送镜像。
 
 镜像标签：
 
-| 触发方式 | 生成的标签 |
+| 触发方式 | 生成的 Docker 标签 |
 | --- | --- |
-| 默认分支推送（当前仓库默认分支是 `dev`） | `latest`、`dev`、`sha-<短 SHA>` |
-| 非默认分支推送 | 分支名、`sha-<短 SHA>` |
-| 推送 `v1.2.3` 标签 | `1.2.3`、`1.2`、`sha-<短 SHA>` |
+| 推送 `v1.2.3` 标签 | `1.2.3`、`1.2`、`latest`、`sha-<短 SHA>` |
+| 提交到 `dev` / `main` 分支或 Pull Request | 无，只运行测试 |
+
+管理后台左侧菜单会显示当前部署版本。Docker 发布时版本号来自 Git tag，例如 `v1.2.3`；直接源码构建或本地 `docker compose build` 没有传入版本时显示 `dev`。
 
 目前只构建 `linux/amd64`。如果服务器是 ARM64，把 workflow 顶部的 `PLATFORMS` 改为 `linux/amd64,linux/arm64` 即可。
 
@@ -210,13 +213,17 @@ Workflow 文件：[`.github/workflows/docker-publish.yml`](.github/workflows/doc
 3. 新建两个 Repository secret：
    - `DOCKERHUB_USERNAME`：`hsiangleev`
    - `DOCKERHUB_TOKEN`：上一步创建的 Docker Hub 访问令牌
-4. 推送代码或手动运行 workflow。
+4. 推送代码，然后创建并推送版本 tag：
 
 ```bash
 git push origin dev
+git tag -a v1.2.3 -m "Release v1.2.3"
+git push origin v1.2.3
 ```
 
-发布成功后，服务器上可以直接更新：
+推送 `dev` 只会触发测试；推送 `v1.2.3` 才会触发镜像发布。
+
+发布成功后，服务器上可以直接更新到最新发布的镜像：
 
 ```bash
 docker compose pull gateway
