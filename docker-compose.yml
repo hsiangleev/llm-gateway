@@ -2,7 +2,7 @@ services:
   gateway:
     build:
       context: .
-    image: llm-gateway:latest
+    image: hsiangleev/llm-gateway:latest
     restart: unless-stopped
     env_file:
       - .env

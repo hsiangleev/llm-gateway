@@ -1,5 +1,8 @@
 # LLM Gateway
 
+[![Publish Docker image](https://github.com/hsiangleev/llm-gateway/actions/workflows/docker-publish.yml/badge.svg)](https://github.com/hsiangleev/llm-gateway/actions/workflows/docker-publish.yml)
+[![Docker Hub](https://img.shields.io/badge/docker%20hub-hsiangleev%2Fllm--gateway-2496ED?logo=docker&logoColor=white)](https://hub.docker.com/r/hsiangleev/llm-gateway)
+
 一个面向个人使用的轻量 LLM API 网关：只做常用的事，把多个 OpenAI 兼容上游收进一个地址和一个简单的管理后台。
 
 本项目按“单人使用”设计，不包含多用户、分组、额度、充值或计费体系。
@@ -144,6 +147,14 @@ docker compose up -d --build
 docker compose ps
 ```
 
+也可以直接使用 GitHub Actions 发布到 Docker Hub 的镜像（首次需要先完成下面一节的 Secrets 配置）：
+
+```bash
+docker compose pull gateway
+docker compose up -d
+docker compose ps
+```
+
 首次启动时：
 
 1. 打开 `https://ai.example.com`。
@@ -159,6 +170,60 @@ docker compose ps
 - 如果未设置 `MASTER_KEY`，直接运行 Go 程序时会在 `DATA_DIR/master.key` 自动生成一个主密钥文件。Docker Compose 的 `.env.example` 采用显式设置方式。
 - 管理后台忘记管理员密码目前没有控制台自助找回；请提前保管密码、恢复码，并备份数据。丢失恢复码和 TOTP 设备将无法完成二次验证。
 - 不要直接把 `gateway` 的 `3000` 端口暴露到公网。仓库中的 Compose 只暴露 Caddy 的 80/443。
+
+## Docker Hub 自动发布
+
+镜像仓库：[hsiangleev/llm-gateway](https://hub.docker.com/r/hsiangleev/llm-gateway)
+
+Workflow 文件：[`.github/workflows/docker-publish.yml`](.github/workflows/docker-publish.yml)
+
+触发规则：
+
+- 推送到 `dev` 或 `main` 分支：运行测试，通过后发布镜像
+- 推送 `v*` 版本标签：运行测试，通过后发布版本标签
+- Pull Request：只运行测试和构建检查，不推送镜像
+- 也可以从 GitHub Actions 页面手动运行 `workflow_dispatch`
+
+发布流程会先执行：
+
+- 前端 `npm ci` + `npm run build`
+- `go test ./... -count=1`
+- `go vet ./...`
+- `govulncheck ./...`
+
+全部通过后才会登录 Docker Hub 并推送镜像。
+
+镜像标签：
+
+| 触发方式 | 生成的标签 |
+| --- | --- |
+| 默认分支推送（当前仓库默认分支是 `dev`） | `latest`、`dev`、`sha-<短 SHA>` |
+| 非默认分支推送 | 分支名、`sha-<短 SHA>` |
+| 推送 `v1.2.3` 标签 | `1.2.3`、`1.2`、`sha-<短 SHA>` |
+
+目前只构建 `linux/amd64`。如果服务器是 ARM64，把 workflow 顶部的 `PLATFORMS` 改为 `linux/amd64,linux/arm64` 即可。
+
+### 首次配置 GitHub Secrets
+
+1. 登录 Docker Hub，进入 Account Settings → Security → Personal access tokens，创建一个权限为 **Read & Write** 的访问令牌。
+2. 打开 GitHub 仓库 `hsiangleev/llm-gateway` → Settings → Secrets and variables → Actions。
+3. 新建两个 Repository secret：
+   - `DOCKERHUB_USERNAME`：`hsiangleev`
+   - `DOCKERHUB_TOKEN`：上一步创建的 Docker Hub 访问令牌
+4. 推送代码或手动运行 workflow。
+
+```bash
+git push origin dev
+```
+
+发布成功后，服务器上可以直接更新：
+
+```bash
+docker compose pull gateway
+docker compose up -d
+```
+
+`docker-compose.yml` 中的镜像名已经指向 `hsiangleev/llm-gateway:latest`。保留的 `build` 配置仍允许用 `docker compose up -d --build` 在本机构建同一镜像名。
 
 ## 添加第一个上游和模型
 
@@ -392,6 +457,13 @@ llm-gateway/
 ```bash
 git pull
 docker compose up -d --build
+```
+
+使用 Actions 发布的版本时，可以把最后一行换成：
+
+```bash
+docker compose pull gateway
+docker compose up -d
 ```
 
 数据库迁移会在启动时自动执行。
