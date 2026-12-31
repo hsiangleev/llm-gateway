@@ -1,0 +1,12 @@
+.git
+.gitignore
+.env
+.env.*
+data
+tmp
+*.exe
+web/node_modules
+web/dist
+web/.vite
+*.log
+README.md

@@ -1,0 +1,46 @@
+services:
+  gateway:
+    build:
+      context: .
+    image: llm-gateway:latest
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      LISTEN_ADDR: ":3000"
+      DATA_DIR: "/data"
+      COOKIE_SECURE: "true"
+      TZ: "${TZ:-Asia/Shanghai}"
+    expose:
+      - "3000"
+    volumes:
+      - gateway-data:/data
+    networks:
+      - internal
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      gateway:
+        condition: service_healthy
+    environment:
+      DOMAIN: "${DOMAIN:?Set DOMAIN in .env to a DNS name pointing at this server}"
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      - internal
+
+networks:
+  internal:
+
+volumes:
+  gateway-data:
+  caddy-data:
+  caddy-config:

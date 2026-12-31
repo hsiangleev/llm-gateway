@@ -1,0 +1,395 @@
+# LLM Gateway
+
+一个面向个人使用的轻量 LLM API 网关：只做常用的事，把多个 OpenAI 兼容上游收进一个地址和一个简单的管理后台。
+
+本项目按“单人使用”设计，不包含多用户、分组、额度、充值或计费体系。
+
+## 界面预览
+
+登录页和总览页（演示数据）：
+
+![登录页](docs/screenshots/login.png)
+
+![总览页](docs/screenshots/dashboard.png)
+
+## 已实现功能
+
+对外接口：
+
+| 接口 | 说明 |
+| --- | --- |
+| `GET /v1/models` | 返回后台启用且上游可用的模型别名，以及 `capabilities` 扩展字段 |
+| `POST /v1/chat/completions` | OpenAI 兼容对话接口，支持流式 SSE 和非流式 |
+| `POST /v1/images/generations` | OpenAI 兼容 JSON 生图接口 |
+| `POST /v1/images/edits` | OpenAI 兼容图片编辑接口，`multipart/form-data` |
+
+管理后台：
+
+- API Key：创建、启用/禁用、编辑名称、删除，随时查看并复制完整 Key。
+- 上游：名称、Base URL、API Key、启用状态、流式用量开关。
+- 模型路由：一个对外模型名可以按接口类型绑定多个上游，按优先级配置。
+- 请求记录：按 Key、模型、接口、状态、时间筛选；查看每次上游尝试。
+- 用量统计：按日期、Key、模型汇总请求数、成功率、Token 和图片数量。
+- 安全：单管理员登录、Argon2id 密码哈希、TOTP 二次验证、一次性恢复码、设备信任和会话管理。
+
+部署：
+
+- 单二进制 Go 服务 + SQLite，前端构建产物通过 `go:embed` 内嵌。
+- Dockerfile 多阶段构建。
+- Docker Compose 包含 `gateway` 和 Caddy；Caddy 自动申请 TLS 证书，应用端口不暴露到公网。
+
+明确不做/暂不做：
+
+- 多用户、注册、分组、角色权限
+- 额度、余额、充值、计费、价格倍率
+- 复杂的多上游按比例随机分流
+- 定时健康检查、自动禁用上游
+- 保存请求正文、回复正文、上传文件或生成图片
+- Responses API、Embeddings、Audio、视频、图片变体等接口
+
+## 请求转发规则
+
+1. 客户端可用 `Authorization: Bearer <Key>` 或 `X-API-Key: <Key>` 认证。
+2. 网关根据 `model` 和接口类型找到启用的路由，按**优先级数值从高到低**排序（该数值就是前面讨论中的“权重”）。
+3. 每次只尝试一个上游；以下情况允许切换下一个优先级的上游：
+   - 连接层错误（DNS、TCP、TLS 等，尚未收到上游响应）
+   - HTTP 429
+   - HTTP 5xx
+   - 上游返回 401/403（上游凭据错误）
+4. 以下情况**不切换**：
+   - 等待上游响应超时、客户端取消、408
+   - 400/404/409/413/422 等请求自身错误
+   - 已经收到上游 2xx，开始向客户端发送响应之后，包括流式响应已经开始输出之后
+5. 上游返回 3xx、上游 401/403 且全部尝试失败时，网关不会把误导性的上游 401 暴露给客户端，而是返回 `502` + `upstream_auth_error` / `upstream_redirect`。
+6. 上游 400 等不可重试错误的响应体会直接透传给客户端，但不会写入日志。
+7. 每个上游尝试都会单独记录在请求详情中，包括上游名称、上游模型、优先级、状态码、结果、耗时和错误码。
+
+流式用量：上游配置中的“流式请求自动请求 usage”默认开启。开启后，流式对话请求会加入或覆盖 `stream_options.include_usage=true`，以便记录 Token。某些兼容服务不接受这个字段时，在「上游」中关闭该开关即可。
+
+## 日志与隐私
+
+请求日志只包含元数据：
+
+- 请求 ID、时间、Key 名称、接口、对外模型、能力类型、流式标记
+- 最终上游、上游模型、状态码、错误码和简短错误信息
+- 耗时、客户端 IP、请求字节数、响应字节数
+- Token 用量（输入、输出、合计、缓存）和图片数量
+- 每个上游尝试的元数据
+
+不保存提示词、回复正文、上游请求/响应原文、原始 SSE 帧、上传文件和图片内容。后台没有正文查看入口。上游 API Key 和本地 API Key 的完整值不会出现在日志中。
+
+请求记录目前不自动清理。只存元数据，正常个人使用增长有限。
+
+## 登录安全模型
+
+| 项目 | 规则 |
+| --- | --- |
+| 管理员会话 | 每次登录最多 12 小时，绝对过期，不滑动续期 |
+| 免 TOTP 的设备信任 | 从最近一次成功 TOTP/恢复码验证起算 7 天 |
+| TOTP 验证码 | 标准 30 秒周期，允许前后一个时间步的时钟偏差 |
+| 新设备登录 | 密码通过后必须输入 TOTP |
+| 7 天内再次登录 | 密码即可，不需要 TOTP；普通密码登录不会延长原来的 7 天信任 |
+| 退出登录 | 只结束当前 12 小时会话，保留设备信任 |
+| 退出并撤销此设备 | 结束当前会话，同时撤销当前浏览器信任 |
+| 撤销全部设备 | 撤销所有设备信任，并使所有登录会话失效 |
+| 修改密码 | 所有会话和设备信任失效；下次登录需重新完成 TOTP |
+| 重新绑定 TOTP | 需要当前密码和一个恢复码；成功后撤销其他会话/设备，并生成新的恢复码 |
+
+补充：
+
+- 密码使用 Argon2id 哈希，参数为 64 MiB / 3 次 / 2 并行度。
+- 本地 API Key、上游 API Key、TOTP 密钥使用 AES-256-GCM 加密后存入数据库；主密钥来自 `MASTER_KEY`。
+- TOTP 密钥设置时会产生 10 个一次性恢复码，恢复码只保存 SHA-256 哈希。
+- 登录密码、TOTP、恢复码和敏感设置均有限速或失败次数保护。
+- 管理会话 Cookie 使用 `Secure`、`HttpOnly`、`SameSite=Strict`，默认路径为 `/api`；设备信任 Cookie 路径为 `/api/auth`。
+
+## 快速部署（Docker + Caddy + 自动 HTTPS）
+
+前置条件：
+
+1. 一台有公网 IP 的服务器，80、443 端口可访问（443 同时建议开放 UDP，供 HTTP/3 使用）。
+2. 一个解析到该服务器的域名。
+3. 已安装 Docker Engine 与 Compose v2。
+
+步骤：
+
+```bash
+# 1. 进入项目目录（下面以 Linux 服务器示例路径）
+cd /opt/llm-gateway
+
+# 2. 准备环境文件
+cp .env.example .env
+```
+
+编辑 `.env`：
+
+```dotenv
+DOMAIN=ai.example.com
+ADMIN_USERNAME=admin
+ADMIN_PASSWORD=请换成足够长的管理员密码
+MASTER_KEY=请填入一个稳定的 32 字节随机值的 base64
+TZ=Asia/Shanghai
+```
+
+生成主密钥：
+
+```bash
+openssl rand -base64 32
+```
+
+启动：
+
+```bash
+docker compose up -d --build
+docker compose ps
+```
+
+首次启动时：
+
+1. 打开 `https://ai.example.com`。
+2. 用 `.env` 中首次写入的管理员账号和密码登录。
+3. 按页面提示扫描 TOTP 二维码并输入验证码。
+4. 保存一次性恢复码。
+5. 到「上游」添加上游，到「模型路由」绑定模型，到「API Key」创建 Key。
+
+注意：
+
+- `ADMIN_PASSWORD` 只在数据库还没有管理员时用于初始化。之后请从后台「设置 → 更换密码」修改，修改后 `.env` 中的旧值不会再生效。
+- `MASTER_KEY` 必须稳定保存。更换主密钥会导致原有 API Key、上游密钥和 TOTP 密钥无法解密。
+- 如果未设置 `MASTER_KEY`，直接运行 Go 程序时会在 `DATA_DIR/master.key` 自动生成一个主密钥文件。Docker Compose 的 `.env.example` 采用显式设置方式。
+- 管理后台忘记管理员密码目前没有控制台自助找回；请提前保管密码、恢复码，并备份数据。丢失恢复码和 TOTP 设备将无法完成二次验证。
+- 不要直接把 `gateway` 的 `3000` 端口暴露到公网。仓库中的 Compose 只暴露 Caddy 的 80/443。
+
+## 添加第一个上游和模型
+
+### DeepSeek
+
+- 上游 Base URL：`https://api.deepseek.com`
+- 上游模型示例：`deepseek-chat`、`deepseek-reasoner`
+- 对外模型名可设置为 `deepseek-chat`
+- 接口类型：对话
+- DeepSeek 不提供生图/图片编辑接口，图片功能需要单独配置支持 OpenAI 兼容图片接口的上游。
+
+### OpenAI 或其他 OpenAI 兼容服务
+
+- OpenAI Base URL：`https://api.openai.com/v1`，按实际支持的模型填写上游模型名。
+- 其他兼容服务按它的 API 根地址填写，通常是 `https://host/v1` 或 `https://host`。
+- 系统会自动追加：
+  - `/chat/completions`
+  - `/images/generations`
+  - `/images/edits`
+
+Base URL 不要填写上述接口路径本身，也不要带查询参数。
+
+### 同一个模型的多个上游
+
+例如 `deepseek-chat` 对应两个上游：
+
+| 对外模型 | 接口类型 | 上游 | 上游模型 | 优先级 |
+| --- | --- | --- | --- | --- |
+| `deepseek-chat` | 对话 | 主账号 | `deepseek-chat` | `100` |
+| `deepseek-chat` | 对话 | 备用账号 | `deepseek-chat` | `10` |
+
+请求会先尝试 100 的主账号。主账号出现连接错误、429、5xx 或上游凭据错误时，才尝试 10 的备用账号。主账号等待超时不切换。
+
+## 调用示例
+
+创建 API Key 后，替换下面的 `https://ai.example.com` 和 `sk-gw-...`。
+
+### 模型列表
+
+```bash
+curl https://ai.example.com/v1/models \
+  -H "Authorization: Bearer sk-gw-..."
+```
+
+### 对话（非流式）
+
+```bash
+curl https://ai.example.com/v1/chat/completions \
+  -H "Authorization: Bearer sk-gw-..." \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "deepseek-chat",
+    "messages": [{"role": "user", "content": "你好"}],
+    "stream": false
+  }'
+```
+
+### 对话（流式）
+
+```bash
+curl -N https://ai.example.com/v1/chat/completions \
+  -H "Authorization: Bearer sk-gw-..." \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "deepseek-chat",
+    "messages": [{"role": "user", "content": "你好"}],
+    "stream": true
+  }'
+```
+
+### 生图
+
+```bash
+curl https://ai.example.com/v1/images/generations \
+  -H "Authorization: Bearer sk-gw-..." \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "gpt-image-1",
+    "prompt": "一只坐在窗台上的橘猫，水彩画风格",
+    "size": "1024x1024",
+    "n": 1
+  }'
+```
+
+### 图片编辑
+
+```bash
+curl https://ai.example.com/v1/images/edits \
+  -H "Authorization: Bearer sk-gw-..." \
+  -F "model=gpt-image-1" \
+  -F "prompt=把背景换成夜晚的星空" \
+  -F "image=@cat.png" \
+  -F "size=1024x1024"
+```
+
+图片编辑使用 multipart 请求，网关只改写 `model`，其它字段、文件、顺序和每部分的内容类型都会保留。
+
+错误响应采用 OpenAI 兼容的错误包装：
+
+```json
+{
+  "error": {
+    "message": "model not found or no available upstream for this endpoint",
+    "type": "invalid_request_error",
+    "code": "model_not_found"
+  }
+}
+```
+
+每个已认证的 `/v1` 请求响应都会带 `X-Request-Id`，可在后台「请求记录」中按请求 ID 搜索，或直接查看该行详情。
+
+## 配置项
+
+Go 程序读取环境变量；Docker Compose 通过 `.env` 和 `env_file` 注入。直接运行 Go 程序不会自动读取 `.env` 文件。
+
+| 环境变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `LISTEN_ADDR` | `:3000` | Go 服务监听地址 |
+| `DATA_DIR` | `./data` | 数据目录，SQLite 和自动生成的主密钥文件放这里 |
+| `ADMIN_USERNAME` | `admin` | 首次初始化管理员用户名；已有管理员时不会覆盖 |
+| `ADMIN_PASSWORD` | 无 | 首次初始化必须提供，至少 10 个字符；初始化后由后台管理密码 |
+| `MASTER_KEY` | 未设置时自动生成 | 32 字节 base64 主密钥；生产建议显式设置并稳定保存 |
+| `TOTP_ISSUER` | `LLM Gateway` | 身份验证器中显示的签发者名称 |
+| `COOKIE_SECURE` | `true` | 管理后台 Cookie 是否带 `Secure`；本地 HTTP 调试设为 `false` |
+| `TZ` | `Asia/Shanghai` | 日志统计的本地时区 |
+| `MAX_REQUEST_BODY_MB` | `64` | `/v1` 请求最大解压后大小，含图片编辑 multipart |
+| `MAX_UPSTREAM_RESPONSE_MB` | `64` | 非流式上游响应可缓冲的上限；超过时改为流式透传且无法解析 Token 用量 |
+| `UPSTREAM_RESPONSE_HEADER_TIMEOUT_SECONDS` | `600` | 等待上游响应头的超时；超时按规则不切换备用 |
+
+固定业务时长在代码中：
+
+- 管理会话：12 小时
+- 设备信任：7 天
+- 待完成 TOTP 的登录态：15 分钟
+- 同一待验证登录最多 5 次 TOTP/恢复码错误
+
+## 本地开发与构建
+
+要求：Go 1.26+、Node.js 24+。
+
+### 构建前端并运行 Go 服务
+
+```powershell
+cd D:\code\github\llm-gateway
+
+# 1. 构建前端（生成 web/dist，供 Go 内嵌）
+cd web
+npm ci
+npm run build
+cd ..
+
+# 2. 设置本地环境（PowerShell）
+$env:DATA_DIR = ".\data"
+$env:ADMIN_USERNAME = "admin"
+$env:ADMIN_PASSWORD = "local-admin-password-123"
+$env:COOKIE_SECURE = "false"
+
+# 3. 启动，浏览器访问 http://127.0.0.1:3000
+go run ./cmd/gateway
+```
+
+本地 HTTP 调试必须设置 `COOKIE_SECURE=false`，否则浏览器不会通过 HTTP 发送管理 Cookie。`MASTER_KEY` 未设置时会在 `data/master.key` 自动生成并持久化。Docker 中的 Caddy 提供 HTTPS，`COOKIE_SECURE` 保持 `true`。
+
+### 前端热更新开发
+
+后端保持监听 `:3000`，另开终端：
+
+```powershell
+cd web
+npm run dev
+```
+
+打开 Vite 输出的地址（默认 `http://localhost:5173`）。Vite 会把 `/api` 和 `/v1` 代理到 `http://127.0.0.1:3000`。手机等非 localhost 地址访问开发服务器时，浏览器可能不发送 Secure Cookie 或需要额外代理配置；TOTP 本地登录建议直接用 `http://localhost:5173`。
+
+### 测试
+
+```powershell
+go test ./...
+cd web
+npm run build
+```
+
+后端测试覆盖：
+
+- 加密、Argon2id、TOTP、恢复码、主密钥持久化
+- 管理员首次设置、TOTP、恢复码、设备信任过期、退出/撤销、改密
+- Key、上游、路由 CRUD 和统计查询
+- 对话、SSE 流式转发与 Token 用量提取
+- 图片生成、图片编辑 multipart 与 `model` 字段改写
+- 优先级故障切换、400 不切换、上游 401 归一化、超时不切换
+- 日志不包含请求/响应正文与密钥
+
+## 目录结构
+
+```text
+llm-gateway/
+├── cmd/gateway/               # Go 入口
+├── internal/
+│   ├── config/                # 环境变量配置
+│   ├── secure/                # AES-GCM、Argon2id、TOTP、恢复码
+│   ├── store/                 # SQLite、迁移、CRUD、请求日志与统计
+│   └── server/                # 管理 API、认证、转发、SSE、multipart
+├── web/                       # React + Vite 管理后台；dist 会被 Go 内嵌
+├── Dockerfile
+├── docker-compose.yml
+├── Caddyfile
+├── .env.example
+└── README.md
+```
+
+## 安全与运维提醒
+
+- 这是一个公开入口且没有额度限制：API Key 一旦泄露，他人都可以消耗你的上游额度。请为不同用途生成不同的 Key，泄露时立即禁用或删除。
+- 完整 API Key 可以在管理后台查看，因此请把管理员密码、TOTP 设备和恢复码当作核心凭据保护。
+- `MASTER_KEY`、`.env`、`DATA_DIR` 中的数据库要一起备份并限制访问权限。丢失主密钥将无法解密保存的上游密钥、本地 Key 和 TOTP 密钥。
+- 建议只通过 HTTPS 域名访问后台，不要额外把应用容器的 `3000` 端口发布到公网。
+- Caddy 自动签发证书依赖域名解析和 80/443 可达。如果使用 Cloudflare、CDN 或已有反向代理，请按实际拓扑调整证书方式和 `docker-compose.yml` 的端口。
+- 管理后台登录安全已经包含 TOTP、失败限速与会话过期；上游 Key 写权限只暴露在管理后台，不会出现在 `/v1` 响应中。
+
+## 备份与升级
+
+使用 Docker 命名卷时，主要持久化数据：
+
+- `gateway-data`（容器内 `/data`）：`gateway.db`、SQLite WAL 文件；若未显式设置 `MASTER_KEY`，还可能包含 `master.key`
+- `caddy-data`：Caddy 证书和账户数据
+
+升级前备份数据卷和 `.env`。更新代码后：
+
+```bash
+git pull
+docker compose up -d --build
+```
+
+数据库迁移会在启动时自动执行。

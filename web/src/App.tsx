@@ -1,0 +1,48 @@
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { Hexagon } from "lucide-react";
+import { useAuth } from "./auth";
+import { AuthScreen } from "./pages/AuthScreen";
+import { Layout } from "./components/Layout";
+import { DashboardPage } from "./pages/DashboardPage";
+import { LogsPage } from "./pages/LogsPage";
+import { KeysPage } from "./pages/KeysPage";
+import { ChannelsPage } from "./pages/ChannelsPage";
+import { RoutesPage } from "./pages/RoutesPage";
+import { SettingsPage } from "./pages/SettingsPage";
+
+export default function App() {
+  const { state, loading } = useAuth();
+
+  if (loading) {
+    return (
+      <div className="app-splash">
+        <div className="brand-mark large"><Hexagon size={28} strokeWidth={2.3} /></div>
+        <div>
+          <div className="splash-title">LLM Gateway</div>
+          <div className="splash-sub">正在连接控制台…</div>
+        </div>
+        <div className="splash-bar"><span /></div>
+      </div>
+    );
+  }
+
+  if (!state?.authenticated) {
+    return <AuthScreen />;
+  }
+
+  return (
+    <BrowserRouter>
+      <Routes>
+        <Route element={<Layout />}>
+          <Route index element={<DashboardPage />} />
+          <Route path="requests" element={<LogsPage />} />
+          <Route path="keys" element={<KeysPage />} />
+          <Route path="channels" element={<ChannelsPage />} />
+          <Route path="routes" element={<RoutesPage />} />
+          <Route path="settings" element={<SettingsPage />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Route>
+      </Routes>
+    </BrowserRouter>
+  );
+}
