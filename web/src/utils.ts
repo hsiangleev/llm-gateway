@@ -131,9 +131,36 @@ export function successRate(values: { requests: number; success: number }): stri
   return `${((values.success / values.requests) * 100).toFixed(1)}%`;
 }
 
-export function cacheHitRate(values: { prompt_tokens: number; cached_tokens: number }): string {
-  if (!values.prompt_tokens) return "—";
-  return `${((values.cached_tokens / values.prompt_tokens) * 100).toFixed(1)}%`;
+export interface CacheUsage {
+  prompt_tokens: number;
+  cached_tokens: number;
+  cache_write_tokens?: number;
+}
+
+// Upstream prompt_tokens includes cache reads; cache writes are reported
+// separately by providers such as WorkBuddy. The denominator is therefore
+// uncached input + cacheRead + cacheWrite.
+export function cacheInputBreakdown(values: CacheUsage) {
+  const cacheRead = Math.max(0, values.cached_tokens || 0);
+  const cacheWrite = Math.max(0, values.cache_write_tokens || 0);
+  const uncachedInput = Math.max(0, (values.prompt_tokens || 0) - cacheRead);
+  return {
+    cacheRead,
+    cacheWrite,
+    uncachedInput,
+    totalInput: uncachedInput + cacheRead + cacheWrite,
+  };
+}
+
+export function cacheHitPercent(values: CacheUsage): number | null {
+  const breakdown = cacheInputBreakdown(values);
+  if (breakdown.totalInput <= 0) return null;
+  return (breakdown.cacheRead / breakdown.totalInput) * 100;
+}
+
+export function cacheHitRate(values: CacheUsage): string {
+  const percent = cacheHitPercent(values);
+  return percent === null ? "—" : `${percent.toFixed(1)}%`;
 }
 
 export async function copyToClipboard(text: string): Promise<boolean> {

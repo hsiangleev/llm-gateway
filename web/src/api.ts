@@ -95,6 +95,7 @@ export interface RequestLog {
   completion_tokens?: number;
   total_tokens?: number;
   cached_tokens?: number;
+  cache_write_tokens?: number;
   image_count?: number;
   selected_channel_id?: number;
   selected_channel_name: string;
@@ -121,6 +122,7 @@ export interface StatValues {
   completion_tokens: number;
   total_tokens: number;
   cached_tokens: number;
+  cache_write_tokens: number;
   images: number;
 }
 

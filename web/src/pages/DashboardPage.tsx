@@ -15,7 +15,14 @@ import {
   type StatByModel,
   type StatsResult,
 } from "../api";
-import { cacheHitRate, errorMessage, formatNumber, formatTokenCount, successRate } from "../utils";
+import {
+  cacheHitRate,
+  cacheInputBreakdown,
+  errorMessage,
+  formatNumber,
+  formatTokenCount,
+  successRate,
+} from "../utils";
 import { CopyButton, EmptyState, PageHeader, Spinner } from "../components/ui";
 import { UsageTrendChart } from "../components/UsageTrendChart";
 import { YearActivityPanel } from "../components/YearActivityPanel";
@@ -38,6 +45,7 @@ function emptyTotals() {
     completion_tokens: 0,
     total_tokens: 0,
     cached_tokens: 0,
+    cache_write_tokens: 0,
     images: 0,
   };
 }
@@ -115,6 +123,7 @@ export function DashboardPage() {
   const series = stats?.series ?? [];
   const granularity = stats?.granularity ?? (days === 1 ? "hour" : days === 365 ? "month" : "day");
   const totals = stats?.totals ?? emptyTotals();
+  const cache = cacheInputBreakdown(totals);
   const baseURL = `${window.location.origin}/v1`;
   const internalBaseURL = authState?.internal_api_base_url?.trim();
 
@@ -224,9 +233,9 @@ export function DashboardPage() {
               <div className="stat-value">{cacheHitRate(totals)}</div>
               <div
                 className="stat-foot"
-                title={`缓存 ${formatNumber(totals.cached_tokens)} / 输入 ${formatNumber(totals.prompt_tokens)} tokens`}
+                title={`缓存读取 ${formatNumber(cache.cacheRead)} / (未缓存输入 ${formatNumber(cache.uncachedInput)} + 缓存读取 ${formatNumber(cache.cacheRead)} + 缓存写入 ${formatNumber(cache.cacheWrite)}) tokens`}
               >
-                缓存命中 {formatTokenCount(totals.cached_tokens)} / 输入 {formatTokenCount(totals.prompt_tokens)}
+                缓存读取 {formatTokenCount(cache.cacheRead)} / 总输入 {formatTokenCount(cache.totalInput)}
               </div>
             </div>
             <div className="stat-card">
@@ -317,11 +326,14 @@ function BreakdownTable({
                 <th className="num">请求</th>
                 <th className="num">成功率</th>
                 <th className="num">Token</th>
+                <th className="num">缓存率</th>
                 <th className="num">图片</th>
               </tr>
             </thead>
             <tbody>
-              {rows.map((row, index) => (
+              {rows.map((row, index) => {
+                const rowCache = cacheInputBreakdown(row);
+                return (
                 <tr key={row.key_id ?? `deleted-${index}`}>
                   <td>
                     <div className="cell-main">{row.key_name || "已删除的 Key"}</div>
@@ -331,9 +343,16 @@ function BreakdownTable({
                   <td className="num" title={`${formatNumber(row.total_tokens)} tokens`}>
                     {formatTokenCount(row.total_tokens)}
                   </td>
+                  <td
+                    className="num"
+                    title={`缓存读取 ${formatNumber(rowCache.cacheRead)} / (未缓存输入 ${formatNumber(rowCache.uncachedInput)} + 缓存读取 ${formatNumber(rowCache.cacheRead)} + 缓存写入 ${formatNumber(rowCache.cacheWrite)})`}
+                  >
+                    {cacheHitRate(row)}
+                  </td>
                   <td className="num">{formatNumber(row.images)}</td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>

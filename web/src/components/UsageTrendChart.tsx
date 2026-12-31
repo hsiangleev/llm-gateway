@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { StatSeries } from "../api";
-import { formatDayLabel, formatNumber, formatTokenCount } from "../utils";
+import { cacheHitPercent, formatDayLabel, formatNumber, formatTokenCount } from "../utils";
 
 type MetricKey = "tokens" | "requests" | "cache";
 
@@ -25,7 +25,7 @@ function metricValue(metric: MetricKey, point: StatSeries): number | null {
     case "requests":
       return point.requests;
     case "cache":
-      return point.prompt_tokens > 0 ? (point.cached_tokens / point.prompt_tokens) * 100 : null;
+      return cacheHitPercent(point);
   }
 }
 
@@ -64,7 +64,7 @@ export function UsageTrendChart({ series, granularity }: { series: StatSeries[];
       requests: Math.max(1, ...series.map((point) => point.requests)),
       cache: Math.max(
         100,
-        ...series.map((point) => (point.prompt_tokens > 0 ? (point.cached_tokens / point.prompt_tokens) * 100 : 0)),
+        ...series.map((point) => cacheHitPercent(point) ?? 0),
       ),
     }),
     [series],

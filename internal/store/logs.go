@@ -28,6 +28,7 @@ type RequestLog struct {
 	CompletionTokens      *int64       `json:"completion_tokens,omitempty"`
 	TotalTokens           *int64       `json:"total_tokens,omitempty"`
 	CachedTokens          *int64       `json:"cached_tokens,omitempty"`
+	CacheWriteTokens      *int64       `json:"cache_write_tokens,omitempty"`
 	ImageCount            *int64       `json:"image_count,omitempty"`
 	SelectedChannelID     *int64       `json:"selected_channel_id,omitempty"`
 	SelectedChannelName   string       `json:"selected_channel_name"`
@@ -69,13 +70,13 @@ func (s *Store) FinishRequest(ctx context.Context, log *RequestLog) error {
 	}
 	_, err := s.db.ExecContext(ctx, `UPDATE requests SET
 		completed_at = ?, external_model = ?, capability = ?, status = ?, status_code = ?, error_code = ?, error_message = ?,
-		latency_ms = ?, is_stream = ?, prompt_tokens = ?, completion_tokens = ?, total_tokens = ?, cached_tokens = ?, image_count = ?,
+		latency_ms = ?, is_stream = ?, prompt_tokens = ?, completion_tokens = ?, total_tokens = ?, cached_tokens = ?, cache_write_tokens = ?, image_count = ?,
 		selected_channel_id = ?, selected_channel_name = ?, selected_upstream_model = ?, response_bytes = ?
 		WHERE request_id = ?`,
 		*log.CompletedAt, truncate(log.ExternalModel, 256), log.Capability, log.Status, log.StatusCode,
 		truncate(log.ErrorCode, 100), truncate(log.ErrorMessage, 300), log.LatencyMS, boolInt(log.IsStream),
 		nullableValue(log.PromptTokens), nullableValue(log.CompletionTokens), nullableValue(log.TotalTokens),
-		nullableValue(log.CachedTokens), nullableValue(log.ImageCount), nullableValue(log.SelectedChannelID),
+		nullableValue(log.CachedTokens), nullableValue(log.CacheWriteTokens), nullableValue(log.ImageCount), nullableValue(log.SelectedChannelID),
 		truncate(log.SelectedChannelName, 256), truncate(log.SelectedUpstreamModel, 256), log.ResponseBytes, log.RequestID)
 	return err
 }
@@ -153,7 +154,7 @@ func (s *Store) ListRequests(ctx context.Context, f LogFilter) ([]RequestLog, in
 	queryArgs := append(append([]any{}, args...), f.PageSize, (f.Page-1)*f.PageSize)
 	rows, err := s.db.QueryContext(ctx, `SELECT id, created_at, completed_at, usage_day, request_id, api_key_id, key_name, endpoint,
 		external_model, capability, status, status_code, error_code, error_message, latency_ms, is_stream,
-		prompt_tokens, completion_tokens, total_tokens, cached_tokens, image_count, selected_channel_id,
+		prompt_tokens, completion_tokens, total_tokens, cached_tokens, cache_write_tokens, image_count, selected_channel_id,
 		selected_channel_name, selected_upstream_model, client_ip, request_bytes, response_bytes
 		FROM requests WHERE `+cond+` ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`, queryArgs...)
 	if err != nil {
@@ -173,11 +174,11 @@ func (s *Store) ListRequests(ctx context.Context, f LogFilter) ([]RequestLog, in
 
 func scanRequest(row Scanner) (*RequestLog, error) {
 	var r RequestLog
-	var completed, prompt, completion, total, cached, images, channel sql.NullInt64
+	var completed, prompt, completion, total, cached, cacheWrite, images, channel sql.NullInt64
 	var stream int
 	if err := row.Scan(&r.ID, &r.CreatedAt, &completed, &r.UsageDay, &r.RequestID, &r.APIKeyID, &r.KeyName, &r.Endpoint,
 		&r.ExternalModel, &r.Capability, &r.Status, &r.StatusCode, &r.ErrorCode, &r.ErrorMessage, &r.LatencyMS, &stream,
-		&prompt, &completion, &total, &cached, &images, &channel, &r.SelectedChannelName, &r.SelectedUpstreamModel,
+		&prompt, &completion, &total, &cached, &cacheWrite, &images, &channel, &r.SelectedChannelName, &r.SelectedUpstreamModel,
 		&r.ClientIP, &r.RequestBytes, &r.ResponseBytes); err != nil {
 		return nil, err
 	}
@@ -187,6 +188,7 @@ func scanRequest(row Scanner) (*RequestLog, error) {
 	r.CompletionTokens = nullableInt(completion)
 	r.TotalTokens = nullableInt(total)
 	r.CachedTokens = nullableInt(cached)
+	r.CacheWriteTokens = nullableInt(cacheWrite)
 	r.ImageCount = nullableInt(images)
 	r.SelectedChannelID = nullableInt(channel)
 	return &r, nil
@@ -195,7 +197,7 @@ func scanRequest(row Scanner) (*RequestLog, error) {
 func (s *Store) GetRequest(ctx context.Context, id int64) (*RequestLog, error) {
 	row := s.db.QueryRowContext(ctx, `SELECT id, created_at, completed_at, usage_day, request_id, api_key_id, key_name, endpoint,
 		external_model, capability, status, status_code, error_code, error_message, latency_ms, is_stream,
-		prompt_tokens, completion_tokens, total_tokens, cached_tokens, image_count, selected_channel_id,
+		prompt_tokens, completion_tokens, total_tokens, cached_tokens, cache_write_tokens, image_count, selected_channel_id,
 		selected_channel_name, selected_upstream_model, client_ip, request_bytes, response_bytes
 		FROM requests WHERE id = ?`, id)
 	r, err := scanRequest(row)

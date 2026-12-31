@@ -15,6 +15,7 @@ export function KeysPage() {
   const [loadError, setLoadError] = useState("");
   const [revealed, setRevealed] = useState<Record<number, string>>({});
   const [revealingId, setRevealingId] = useState<number | null>(null);
+  const [copyingId, setCopyingId] = useState<number | null>(null);
   const [togglingId, setTogglingId] = useState<number | null>(null);
   const [formMode, setFormMode] = useState<KeyFormMode>(null);
   const [editing, setEditing] = useState<ApiKeyInfo | null>(null);
@@ -96,18 +97,20 @@ export function KeysPage() {
     }
   };
 
-  const fetchSecret = async (key: ApiKeyInfo): Promise<string | null> => {
+  const fetchSecret = async (key: ApiKeyInfo, remember: boolean): Promise<string | null> => {
     if (revealed[key.id]) return revealed[key.id];
-    setRevealingId(key.id);
+    if (remember) setRevealingId(key.id);
+    else setCopyingId(key.id);
     try {
       const result = await api.post<{ secret: string }>(`/api/keys/${key.id}/reveal`);
-      setRevealed((current) => ({ ...current, [key.id]: result.secret }));
+      if (remember) setRevealed((current) => ({ ...current, [key.id]: result.secret }));
       return result.secret;
     } catch (err) {
       toast.error(errorMessage(err));
       return null;
     } finally {
-      setRevealingId(null);
+      if (remember) setRevealingId(null);
+      else setCopyingId(null);
     }
   };
 
@@ -120,11 +123,12 @@ export function KeysPage() {
       });
       return;
     }
-    await fetchSecret(key);
+    await fetchSecret(key, true);
   };
 
   const copyKey = async (key: ApiKeyInfo) => {
-    const secret = await fetchSecret(key);
+    // Copying must not reveal the secret in the table UI.
+    const secret = await fetchSecret(key, false);
     if (!secret) return;
     const ok = await copyToClipboard(secret);
     if (ok) toast.success("完整 Key 已复制");
@@ -234,7 +238,7 @@ export function KeysPage() {
                               title={secret ? "隐藏完整 Key" : "显示完整 Key"}
                               aria-label={secret ? "隐藏完整 Key" : "显示完整 Key"}
                               onClick={() => void toggleReveal(key)}
-                              disabled={revealingId === key.id}
+                              disabled={revealingId === key.id || copyingId === key.id}
                             >
                               {revealingId === key.id ? <Loader2 size={14} className="spin" /> : secret ? <EyeOff size={15} /> : <Eye size={15} />}
                             </button>
@@ -244,9 +248,9 @@ export function KeysPage() {
                               title="复制完整 Key"
                               aria-label="复制完整 Key"
                               onClick={() => void copyKey(key)}
-                              disabled={revealingId === key.id}
+                              disabled={revealingId === key.id || copyingId === key.id}
                             >
-                              <CopyIcon />
+                              {copyingId === key.id ? <Loader2 size={14} className="spin" /> : <CopyIcon />}
                             </button>
                           </div>
                         </div>

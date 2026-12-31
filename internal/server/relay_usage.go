@@ -6,17 +6,23 @@ import (
 )
 
 type usagePayload struct {
-	PromptTokens         *int64 `json:"prompt_tokens"`
-	CompletionTokens     *int64 `json:"completion_tokens"`
-	TotalTokens          *int64 `json:"total_tokens"`
-	InputTokens          *int64 `json:"input_tokens"`
-	OutputTokens         *int64 `json:"output_tokens"`
-	PromptCacheHitTokens *int64 `json:"prompt_cache_hit_tokens"`
-	PromptTokensDetails  *struct {
-		CachedTokens *int64 `json:"cached_tokens"`
+	PromptTokens             *int64 `json:"prompt_tokens"`
+	CompletionTokens         *int64 `json:"completion_tokens"`
+	TotalTokens              *int64 `json:"total_tokens"`
+	InputTokens              *int64 `json:"input_tokens"`
+	OutputTokens             *int64 `json:"output_tokens"`
+	PromptCacheHitTokens     *int64 `json:"prompt_cache_hit_tokens"`
+	CacheReadInputTokens     *int64 `json:"cache_read_input_tokens"`
+	PromptCacheWriteTokens   *int64 `json:"prompt_cache_write_tokens"`
+	CacheWriteTokens         *int64 `json:"cache_write_tokens"`
+	CacheCreationInputTokens *int64 `json:"cache_creation_input_tokens"`
+	PromptTokensDetails      *struct {
+		CachedTokens     *int64 `json:"cached_tokens"`
+		CacheWriteTokens *int64 `json:"cache_write_tokens"`
 	} `json:"prompt_tokens_details"`
 	InputTokensDetails *struct {
-		CachedTokens *int64 `json:"cached_tokens"`
+		CachedTokens     *int64 `json:"cached_tokens"`
+		CacheWriteTokens *int64 `json:"cache_write_tokens"`
 	} `json:"input_tokens_details"`
 }
 
@@ -25,6 +31,7 @@ type usageInfo struct {
 	CompletionTokens *int64
 	TotalTokens      *int64
 	CachedTokens     *int64
+	CacheWriteTokens *int64
 }
 
 func convertUsage(u *usagePayload) *usageInfo {
@@ -52,12 +59,23 @@ func convertUsage(u *usagePayload) *usageInfo {
 		cached = u.InputTokensDetails.CachedTokens
 	}
 	if cached == nil {
-		cached = u.PromptCacheHitTokens
+		cached = firstInt64(u.PromptCacheHitTokens, u.CacheReadInputTokens)
 	}
-	if prompt == nil && completion == nil && total == nil && cached == nil {
+	var cacheWrite *int64
+	if u.PromptTokensDetails != nil {
+		cacheWrite = u.PromptTokensDetails.CacheWriteTokens
+	}
+	if cacheWrite == nil && u.InputTokensDetails != nil {
+		cacheWrite = u.InputTokensDetails.CacheWriteTokens
+	}
+	if cacheWrite == nil {
+		cacheWrite = firstInt64(u.PromptCacheWriteTokens, u.CacheWriteTokens, u.CacheCreationInputTokens)
+	}
+	if prompt == nil && completion == nil && total == nil && cached == nil && cacheWrite == nil {
 		return nil
 	}
-	return &usageInfo{PromptTokens: prompt, CompletionTokens: completion, TotalTokens: total, CachedTokens: cached}
+	return &usageInfo{PromptTokens: prompt, CompletionTokens: completion, TotalTokens: total,
+		CachedTokens: cached, CacheWriteTokens: cacheWrite}
 }
 
 func firstInt64(values ...*int64) *int64 {
@@ -127,5 +145,8 @@ func (t *relayTrace) applyUsage(usage *usageInfo) {
 	}
 	if usage.CachedTokens != nil {
 		t.log.CachedTokens = usage.CachedTokens
+	}
+	if usage.CacheWriteTokens != nil {
+		t.log.CacheWriteTokens = usage.CacheWriteTokens
 	}
 }

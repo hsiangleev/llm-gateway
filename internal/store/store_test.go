@@ -188,10 +188,10 @@ func TestRequestLogsAndStats(t *testing.T) {
 	if err := s.AddAttempt(ctx, attempt); err != nil {
 		t.Fatal(err)
 	}
-	prompt, completion, total, cached, images := int64(100), int64(20), int64(120), int64(40), int64(0)
+	prompt, completion, total, cached, cacheWrite, images := int64(100), int64(20), int64(120), int64(40), int64(7), int64(0)
 	log := &RequestLog{RequestID: "req_1", ExternalModel: "deepseek-chat", Capability: CapabilityChat,
 		Status: "success", StatusCode: 200, LatencyMS: 500, IsStream: false, PromptTokens: &prompt,
-		CompletionTokens: &completion, TotalTokens: &total, CachedTokens: &cached, ImageCount: &images,
+		CompletionTokens: &completion, TotalTokens: &total, CachedTokens: &cached, CacheWriteTokens: &cacheWrite, ImageCount: &images,
 		SelectedChannelID: &channelID, SelectedChannelName: "backup", SelectedUpstreamModel: "deepseek-chat",
 		ResponseBytes: 2048}
 	completed := start.Add(time.Second).UnixMilli()
@@ -206,6 +206,9 @@ func TestRequestLogsAndStats(t *testing.T) {
 	}
 	if items[0].Status != "success" || items[0].TotalTokens == nil || *items[0].TotalTokens != 120 {
 		t.Fatalf("unexpected item: %+v", items[0])
+	}
+	if items[0].CacheWriteTokens == nil || *items[0].CacheWriteTokens != cacheWrite {
+		t.Fatalf("cache write tokens missing: %+v", items[0].CacheWriteTokens)
 	}
 	if items[0].APIKeyID == nil || *items[0].APIKeyID != key.ID {
 		t.Fatalf("api key id missing: %+v", items[0].APIKeyID)
@@ -224,11 +227,25 @@ func TestRequestLogsAndStats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stats.Totals.Requests != 1 || stats.Totals.Success != 1 || stats.Totals.TotalTokens != 120 || len(stats.ByKey) != 1 || len(stats.ByModel) != 1 {
+	if stats.Totals.Requests != 1 || stats.Totals.Success != 1 || stats.Totals.TotalTokens != 120 ||
+		stats.Totals.CachedTokens != 40 || stats.Totals.CacheWriteTokens != 7 || len(stats.ByKey) != 1 || len(stats.ByModel) != 1 {
 		t.Fatalf("unexpected stats: %+v", stats)
 	}
 	if stats.ByKey[0].KeyName != "test" || stats.ByModel[0].Model != "deepseek-chat" {
 		t.Fatalf("unexpected breakdown: %+v %+v", stats.ByKey, stats.ByModel)
+	}
+	if stats.ByKey[0].CachedTokens != 40 || stats.ByKey[0].CacheWriteTokens != 7 {
+		t.Fatalf("unexpected cache breakdown: %+v", stats.ByKey[0])
+	}
+	if err := s.DeleteAPIKey(ctx, key.ID); err != nil {
+		t.Fatal(err)
+	}
+	stats, err = s.GetStats(ctx, start.Add(-time.Hour).UnixMilli(), start.Add(time.Hour).UnixMilli(), days)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stats.ByKey) != 0 || stats.Totals.Requests != 1 || stats.Totals.TotalTokens != 120 {
+		t.Fatalf("deleted key should be excluded from by-key stats while totals remain: %+v", stats)
 	}
 }
 

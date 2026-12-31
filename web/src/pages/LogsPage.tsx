@@ -340,7 +340,8 @@ function RequestDetail({ log }: { log: RequestLog }) {
     { label: "输入 Token", value: log.prompt_tokens },
     { label: "输出 Token", value: log.completion_tokens },
     { label: "总 Token", value: log.total_tokens },
-    { label: "缓存 Token", value: log.cached_tokens },
+    { label: "缓存读取 Token", value: log.cached_tokens },
+    { label: "缓存写入 Token", value: log.cache_write_tokens },
     { label: "图片数量", value: log.image_count },
   ];
   return (
