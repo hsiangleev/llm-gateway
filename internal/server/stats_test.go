@@ -15,8 +15,17 @@ func TestStatsPeriodSelection(t *testing.T) {
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, f.cfg.Timezone)
 	todayLabel := today.Format("2006-01-02")
 
+	status, data, _ := f.do(http.MethodGet, "/api/stats", nil, "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("default stats status %d: %s", status, data)
+	}
+	defaultStats := decodeBody[store.StatsResult](t, data)
+	if len(defaultStats.Series) != 1 || defaultStats.Series[0].Day != todayLabel {
+		t.Fatalf("default stats should cover today only: %+v", defaultStats.Series)
+	}
+
 	for _, days := range []int{1, 7, 30, 90, 365} {
-		status, data, _ := f.do(http.MethodGet, "/api/stats?days="+strconvInt64(int64(days)), nil, "", nil)
+		status, data, _ = f.do(http.MethodGet, "/api/stats?days="+strconvInt64(int64(days)), nil, "", nil)
 		if status != http.StatusOK {
 			t.Fatalf("days=%d status %d: %s", days, status, data)
 		}
@@ -35,7 +44,7 @@ func TestStatsPeriodSelection(t *testing.T) {
 	}
 
 	for _, days := range []string{"0", "366", "-1"} {
-		status, data, _ := f.do(http.MethodGet, "/api/stats?days="+days, nil, "", nil)
+		status, data, _ = f.do(http.MethodGet, "/api/stats?days="+days, nil, "", nil)
 		if status != http.StatusBadRequest || testErrorCode(t, data) != "invalid_days" {
 			t.Fatalf("days=%s: status=%d body=%s", days, status, data)
 		}

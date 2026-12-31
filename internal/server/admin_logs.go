@@ -120,7 +120,7 @@ func (s *Server) handleLogDetail(w http.ResponseWriter, r *http.Request, _ *stor
 }
 
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request, _ *store.Session) {
-	days := queryInt(r, "days", 7)
+	days := queryInt(r, "days", 1)
 	if days < 1 || days > 365 {
 		writeError(w, http.StatusBadRequest, "invalid_days", "统计天数必须在 1 到 365 之间")
 		return

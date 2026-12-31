@@ -47,7 +47,7 @@ function loadingSeries(days: number): StatSeries[] {
 }
 
 export function DashboardPage() {
-  const [days, setDays] = useState(7);
+  const [days, setDays] = useState(1);
   const [stats, setStats] = useState<StatsResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
