@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 	_ "time/tzdata"
@@ -123,6 +124,9 @@ func ensureAdmin(ctx context.Context, cfg config.Config, st *store.Store) error 
 	}
 	if cfg.AdminPassword == "" {
 		return errors.New("ADMIN_PASSWORD is required for the first startup")
+	}
+	if strings.TrimSpace(cfg.AdminPassword) == "replace-with-a-long-admin-password" {
+		return errors.New("ADMIN_PASSWORD is still the example placeholder; set a unique administrator password")
 	}
 	if err := secure.ValidatePassword(cfg.AdminPassword); err != nil {
 		return fmt.Errorf("ADMIN_PASSWORD: %w", err)

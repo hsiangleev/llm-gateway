@@ -7,7 +7,7 @@ RUN npm ci --no-audit --no-fund
 COPY web/ ./
 RUN npm run build
 
-FROM golang:1.26-alpine AS go-builder
+FROM golang:1.26.12-alpine AS go-builder
 WORKDIR /src
 ENV CGO_ENABLED=0
 RUN apk add --no-cache ca-certificates
