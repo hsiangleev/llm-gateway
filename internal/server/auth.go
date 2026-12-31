@@ -36,6 +36,8 @@ type authState struct {
 	Username               string `json:"username,omitempty"`
 	Version                string `json:"version"`
 	TOTPEnabled            bool   `json:"totp_enabled"`
+	PasskeyEnabled         bool   `json:"passkey_enabled"`
+	PasskeyLoginAvailable  bool   `json:"passkey_login_available"`
 	SessionExpiresAt       *int64 `json:"session_expires_at,omitempty"`
 	TrustExpiresAt         *int64 `json:"trust_expires_at,omitempty"`
 	RecoveryCodesRemaining int    `json:"recovery_codes_remaining"`
@@ -125,6 +127,12 @@ func (s *Server) buildAuthState(ctx context.Context, sess *store.Session, trust 
 	st := authState{Stage: "none", Version: Version}
 	if admin != nil {
 		st.TOTPEnabled = admin.TOTPEnabled
+	}
+	if s.webauthn != nil {
+		st.PasskeyEnabled = true
+		if n, err := s.store.CountWebAuthnCredentials(ctx); err == nil && n > 0 {
+			st.PasskeyLoginAvailable = true
+		}
 	}
 	if sess != nil {
 		if sess.Stage == store.StageActive {
@@ -252,7 +260,8 @@ func (s *Server) newSession(r *http.Request, stage string, ttl time.Duration, re
 
 // issueTrust creates a new seven-day trust record for this browser. Any trust
 // token already present on the request is deliberately replaced: this helper is
-// only called after a fresh TOTP/recovery verification or from a reset flow.
+// only called after a fresh second-factor verification (TOTP, recovery code, or
+// passkey) or from a reset flow.
 func (s *Server) issueTrust(w http.ResponseWriter, r *http.Request) (*store.TrustedDevice, error) {
 	if c, err := r.Cookie(trustCookieName); err == nil && c.Value != "" {
 		_ = s.store.DeleteTrustedDeviceByTokenHash(r.Context(), secure.SHA256Hex(c.Value))

@@ -95,7 +95,7 @@ export function Layout() {
             <div className="topbar-title">{title}</div>
           </div>
           <div className="topbar-right">
-            <div className="trust-chip" title="此浏览器在 TOTP 验证后 7 天内可免二次验证">
+            <div className="trust-chip" title="此浏览器在 TOTP、恢复码或通行密钥验证后 7 天内可免二次验证">
               <ShieldCheck size={15} />
               <span>设备信任至 {formatDateTime(state?.trust_expires_at)}</span>
             </div>

@@ -4,6 +4,8 @@ export interface AuthState {
   username?: string;
   version: string;
   totp_enabled: boolean;
+  passkey_enabled: boolean;
+  passkey_login_available: boolean;
   session_expires_at?: number;
   trust_expires_at?: number;
   recovery_codes_remaining: number;
@@ -157,6 +159,21 @@ export interface TrustedDevice {
   user_agent: string;
   ip: string;
   current: boolean;
+}
+
+export interface PasskeyInfo {
+  id: number;
+  name: string;
+  created_at: number;
+  last_used_at?: number;
+  backup_eligible: boolean;
+  backup_state: boolean;
+}
+
+export interface PasskeyListResponse {
+  enabled: boolean;
+  passkeys: PasskeyInfo[];
+  max_passkeys: number;
 }
 
 export class ApiError extends Error {

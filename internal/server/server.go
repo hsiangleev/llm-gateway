@@ -18,6 +18,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-webauthn/webauthn/webauthn"
+
 	"llm-gateway/internal/config"
 	"llm-gateway/internal/secure"
 	"llm-gateway/internal/store"
@@ -35,9 +37,10 @@ type Server struct {
 	client    *http.Client
 	pwdLimit  *failureLimiter
 	totpLimit *failureLimiter
+	webauthn  *webauthn.WebAuthn
 }
 
-func New(cfg config.Config, st *store.Store, cipher *secure.Cipher) *Server {
+func New(cfg config.Config, st *store.Store, cipher *secure.Cipher) (*Server, error) {
 	transport := &http.Transport{
 		Proxy: http.ProxyFromEnvironment,
 		DialContext: (&net.Dialer{
@@ -60,7 +63,7 @@ func New(cfg config.Config, st *store.Store, cipher *secure.Cipher) *Server {
 			return http.ErrUseLastResponse
 		},
 	}
-	return &Server{
+	srv := &Server{
 		cfg:       cfg,
 		store:     st,
 		cipher:    cipher,
@@ -68,6 +71,25 @@ func New(cfg config.Config, st *store.Store, cipher *secure.Cipher) *Server {
 		pwdLimit:  newFailureLimiter(10, 15*time.Minute),
 		totpLimit: newFailureLimiter(20, 15*time.Minute),
 	}
+	if cfg.WebAuthnOrigin != "" || cfg.WebAuthnRPID != "" {
+		if cfg.WebAuthnOrigin == "" || cfg.WebAuthnRPID == "" {
+			return nil, errors.New("WEBAUTHN_ORIGIN and WEBAUTHN_RP_ID must be configured together")
+		}
+		manager, err := webauthn.New(&webauthn.Config{
+			RPID:          cfg.WebAuthnRPID,
+			RPDisplayName: cfg.TOTPIssuer,
+			RPOrigins:     []string{cfg.WebAuthnOrigin},
+			Timeouts: webauthn.TimeoutsConfig{
+				Login:        webauthn.TimeoutConfig{Enforce: true, Timeout: passkeyCeremonyTTL, TimeoutUVD: passkeyCeremonyTTL},
+				Registration: webauthn.TimeoutConfig{Enforce: true, Timeout: passkeyCeremonyTTL, TimeoutUVD: passkeyCeremonyTTL},
+			},
+		})
+		if err != nil {
+			return nil, fmt.Errorf("configure passkeys: %w", err)
+		}
+		srv.webauthn = manager
+	}
+	return srv, nil
 }
 
 func (s *Server) Handler() http.Handler {
@@ -93,6 +115,13 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/auth/recovery-codes/regenerate", s.active(s.handleRegenerateRecoveryCodes))
 	mux.Handle("POST /api/auth/totp/rebind/start", s.active(s.handleTOTPRebindStart))
 	mux.Handle("POST /api/auth/totp/rebind/confirm", s.active(s.handleTOTPRebindConfirm))
+	mux.Handle("GET /api/auth/passkeys", s.active(s.handlePasskeysList))
+	mux.Handle("POST /api/auth/passkeys/register/begin", s.active(s.handlePasskeyRegisterBegin))
+	mux.Handle("POST /api/auth/passkeys/register/complete", s.active(s.handlePasskeyRegisterComplete))
+	mux.Handle("PATCH /api/auth/passkeys/{id}", s.active(s.handlePasskeyRename))
+	mux.Handle("POST /api/auth/passkeys/{id}/delete", s.active(s.handlePasskeyDelete))
+	mux.HandleFunc("POST /api/auth/passkeys/login/begin", s.handlePasskeyLoginBegin)
+	mux.HandleFunc("POST /api/auth/passkeys/login/complete", s.handlePasskeyLoginComplete)
 
 	mux.Handle("GET /api/keys", s.active(s.handleKeysList))
 	mux.Handle("POST /api/keys", s.active(s.handleKeysCreate))

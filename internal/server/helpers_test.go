@@ -75,7 +75,10 @@ func newTestFixture(t *testing.T, mutate func(*config.Config)) *testFixture {
 	if _, err := st.SeedAdmin(context.Background(), testAdminUsername, hash); err != nil {
 		t.Fatal(err)
 	}
-	srv := New(cfg, st, cipher)
+	srv, err := New(cfg, st, cipher)
+	if err != nil {
+		t.Fatal(err)
+	}
 	httpServer := httptest.NewServer(srv.Handler())
 	jar, err := cookiejar.New(nil)
 	if err != nil {

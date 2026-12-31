@@ -3,6 +3,7 @@ import {
   ArrowRight,
   BarChart3,
   CheckCircle2,
+  Fingerprint,
   Image,
   KeyRound,
   Loader2,
@@ -16,9 +17,15 @@ import { useAuth } from "../auth";
 import { errorMessage } from "../utils";
 import { RecoveryCodesPanel } from "../components/RecoveryCodes";
 import { CopyButton, Spinner } from "../components/ui";
+import {
+  describePasskeyError,
+  getPasskeyCredential,
+  passkeysSupported,
+  type PasskeyLoginBeginResponse,
+} from "../passkey";
 
 const storyPoints = [
-  { icon: ShieldCheck, title: "密码 + TOTP", text: "设备 7 天内免二次验证，管理会话 12 小时失效。" },
+  { icon: ShieldCheck, title: "TOTP + 通行密钥", text: "通行密钥按需启用；TOTP 和恢复码始终保留。" },
   { icon: Server, title: "优先级故障切换", text: "同一模型多个上游，按优先级依次尝试，超时默认不切换。" },
   { icon: BarChart3, title: "按 Key 统计", text: "只记录请求元数据和 Token 用量，不保存对话正文。" },
 ];
@@ -31,15 +38,19 @@ export function AuthScreen() {
   const [setupError, setSetupError] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
   const [username, setUsername] = useState(state?.username ?? "admin");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [useRecoveryCode, setUseRecoveryCode] = useState(false);
+  const [passkeyNotice, setPasskeyNotice] = useState("");
+  const canUsePasskey = passkeysSupported();
 
   useEffect(() => {
     setError("");
     setCode("");
     setUseRecoveryCode(false);
+    setPasskeyNotice("");
   }, [state?.stage]);
 
   useEffect(() => {
@@ -65,7 +76,11 @@ export function AuthScreen() {
   }, [state?.stage, setup, setupLoading, setupError, recoveryCodes]);
 
   const handleExpiredPending = (err: unknown): boolean => {
-    if (err instanceof ApiError && err.status === 409) {
+    if (
+      err instanceof ApiError &&
+      err.status === 409 &&
+      (err.code === "pending_totp_required" || err.code === "pending_setup_required")
+    ) {
       setError("登录验证已超时，请重新输入管理员密码");
       void refresh();
       return true;
@@ -79,7 +94,7 @@ export function AuthScreen() {
 
   const submitPassword = async (event: FormEvent) => {
     event.preventDefault();
-    if (busy) return;
+    if (busy || passkeyBusy) return;
     setError("");
     setBusy(true);
     try {
@@ -103,7 +118,7 @@ export function AuthScreen() {
 
   const submitSetup = async (event: FormEvent) => {
     event.preventDefault();
-    if (busy || code.length !== 6) return;
+    if (busy || passkeyBusy || code.length !== 6) return;
     setError("");
     setBusy(true);
     try {
@@ -123,7 +138,7 @@ export function AuthScreen() {
 
   const submitTOTP = async (event: FormEvent) => {
     event.preventDefault();
-    if (busy || code.length !== 6) return;
+    if (busy || passkeyBusy || code.length !== 6) return;
     setError("");
     setBusy(true);
     try {
@@ -139,7 +154,7 @@ export function AuthScreen() {
 
   const submitRecovery = async (event: FormEvent) => {
     event.preventDefault();
-    if (busy || !code.trim()) return;
+    if (busy || passkeyBusy || !code.trim()) return;
     setError("");
     setBusy(true);
     try {
@@ -150,6 +165,42 @@ export function AuthScreen() {
       if (!handleExpiredPending(err)) setError(errorMessage(err));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const submitPasskey = async () => {
+    if (busy || passkeyBusy) return;
+    setError("");
+    setPasskeyNotice("");
+    if (!canUsePasskey) {
+      setPasskeyNotice("当前页面不是 HTTPS 安全上下文，或浏览器不支持通行密钥。请使用 TOTP 或恢复码。");
+      return;
+    }
+    setPasskeyBusy(true);
+    try {
+      const begin = await api.post<PasskeyLoginBeginResponse>("/api/auth/passkeys/login/begin", {}, false);
+      let credential;
+      try {
+        credential = await getPasskeyCredential(begin.options.publicKey);
+      } catch (err) {
+        const info = describePasskeyError(err);
+        if (info.cancelled) {
+          setPasskeyNotice(`${info.message}。仍可使用 TOTP 或恢复码。`);
+        } else {
+          setError(info.message);
+        }
+        return;
+      }
+      await api.post<{ state: AuthState }>(
+        "/api/auth/passkeys/login/complete",
+        { ceremony_id: begin.ceremony_id, credential },
+        false,
+      );
+      await refresh();
+    } catch (err) {
+      if (!handleExpiredPending(err)) setError(errorMessage(err));
+    } finally {
+      setPasskeyBusy(false);
     }
   };
 
@@ -241,7 +292,7 @@ export function AuthScreen() {
                       <div className="qr-caption">无法扫码？手动输入密钥</div>
                       <code className="secret-box">{setup.secret}</code>
                       <CopyButton text={setup.secret} label="复制密钥" className="btn btn-secondary btn-sm" />
-                      <p>验证通过后，此浏览器在 7 天内免 TOTP；管理会话每次登录最多 12 小时。</p>
+                      <p>验证通过后，此浏览器在 7 天内免二次验证；管理会话每次登录最多 12 小时。</p>
                     </div>
                   </div>
                   <form onSubmit={submitSetup} className="auth-form">
@@ -274,7 +325,7 @@ export function AuthScreen() {
               <p className="step-desc">
                 {useRecoveryCode
                   ? "输入一个尚未使用的一次性恢复码。使用成功后，该恢复码立即失效。"
-                  : "这个浏览器还没有可信记录。输入身份验证器中的 6 位验证码；验证通过后，该浏览器 7 天内再次登录可跳过 TOTP。"}
+                  : "这个浏览器还没有可信记录。输入身份验证器中的 6 位验证码，或改用通行密钥；任一方式验证通过后，该浏览器 7 天内再次登录可免二次验证。"}
               </p>
               <form onSubmit={useRecoveryCode ? submitRecovery : submitTOTP} className="auth-form">
                 {useRecoveryCode ? (
@@ -308,12 +359,44 @@ export function AuthScreen() {
                 <button
                   type="submit"
                   className="btn btn-primary btn-block"
-                  disabled={busy || (useRecoveryCode ? !code.trim() : code.length !== 6)}
+                  disabled={busy || passkeyBusy || (useRecoveryCode ? !code.trim() : code.length !== 6)}
                 >
                   {busy ? <Spinner size={17} /> : <LockKeyhole size={17} />}
                   {useRecoveryCode ? "验证恢复码" : "验证并登录"}
                 </button>
               </form>
+              {state?.passkey_enabled && (
+                <>
+                  <div className="auth-divider" role="separator">
+                    <span>或使用其他方式</span>
+                  </div>
+                  {state.passkey_login_available ? (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-block passkey-button"
+                        onClick={() => void submitPasskey()}
+                        disabled={busy || passkeyBusy || !canUsePasskey}
+                      >
+                        {passkeyBusy ? <Spinner size={17} /> : <Fingerprint size={18} />}
+                        使用通行密钥验证
+                      </button>
+                      <div className="passkey-hint">
+                        {canUsePasskey
+                          ? "浏览器会要求指纹、面容、Windows Hello、PIN 或安全密钥确认。"
+                          : "当前页面不是 HTTPS 安全上下文，或浏览器不支持通行密钥。请通过固定的 HTTPS 域名访问，或继续使用 TOTP / 恢复码。"}
+                      </div>
+                    </>
+                  ) : (
+                    <div className="passkey-hint">尚未添加通行密钥。请先用 TOTP 登录，再到「设置」中添加。</div>
+                  )}
+                  {passkeyNotice && (
+                    <div className="passkey-notice" role="status">
+                      {passkeyNotice}
+                    </div>
+                  )}
+                </>
+              )}
               <button
                 type="button"
                 className="text-link"
@@ -321,6 +404,7 @@ export function AuthScreen() {
                   setUseRecoveryCode((value) => !value);
                   setCode("");
                   setError("");
+                  setPasskeyNotice("");
                 }}
               >
                 {useRecoveryCode ? "返回 TOTP 验证" : "手机不在身边？使用恢复码"}
@@ -330,7 +414,10 @@ export function AuthScreen() {
             <div className="auth-step">
               <div className="step-badge">ADMIN ACCESS</div>
               <h2>登录控制台</h2>
-              <p className="step-desc">仅管理员可进入。登录后，如果当前设备不在 7 天信任期内，还需要 TOTP 二次验证。</p>
+              <p className="step-desc">
+                仅管理员可进入。登录后，如果当前设备不在 7 天信任期内，还需要 TOTP
+                {state?.passkey_login_available ? "、通行密钥" : ""}或恢复码完成二次验证。
+              </p>
               <form onSubmit={submitPassword} className="auth-form">
                 <label className="field">
                   <span>管理员账号</span>
@@ -357,7 +444,7 @@ export function AuthScreen() {
                   />
                 </label>
                 {error && <div className="form-error">{error}</div>}
-                <button type="submit" className="btn btn-primary btn-block" disabled={busy}>
+                <button type="submit" className="btn btn-primary btn-block" disabled={busy || passkeyBusy}>
                   {busy ? <Spinner size={17} /> : <ArrowRight size={17} />}
                   继续
                 </button>

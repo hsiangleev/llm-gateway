@@ -2,6 +2,8 @@ package config
 
 import (
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -19,6 +21,8 @@ type Config struct {
 	AdminUsername             string
 	AdminPassword             string
 	TOTPIssuer                string
+	WebAuthnOrigin            string
+	WebAuthnRPID              string
 	CookieSecure              bool
 	Timezone                  *time.Location
 	MaxRequestBodyBytes       int64
@@ -83,7 +87,88 @@ func Load() (Config, error) {
 		}
 		c.UpstreamResponseHeaderTTL = time.Duration(n) * time.Second
 	}
+	origin := strings.TrimSpace(os.Getenv("WEBAUTHN_ORIGIN"))
+	rpID := strings.TrimSpace(os.Getenv("WEBAUTHN_RP_ID"))
+	if (origin == "") != (rpID == "") {
+		return c, fmt.Errorf("WEBAUTHN_ORIGIN and WEBAUTHN_RP_ID must be set together")
+	}
+	if origin != "" {
+		normalizedOrigin, normalizedRPID, err := normalizeWebAuthn(origin, rpID)
+		if err != nil {
+			return c, err
+		}
+		c.WebAuthnOrigin = normalizedOrigin
+		c.WebAuthnRPID = normalizedRPID
+	}
 	return c, nil
+}
+
+// normalizeWebAuthn validates the fixed administration origin and the RP ID.
+// WebAuthn must not infer either value from a request's Host or forwarding
+// headers: the console is served through a fixed HTTPS domain.
+func normalizeWebAuthn(origin, rpID string) (string, string, error) {
+	u, err := url.Parse(origin)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return "", "", fmt.Errorf("WEBAUTHN_ORIGIN must be an absolute http(s) origin")
+	}
+	if u.User != nil {
+		return "", "", fmt.Errorf("WEBAUTHN_ORIGIN must not contain userinfo")
+	}
+	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" || (u.Path != "" && u.Path != "/") {
+		return "", "", fmt.Errorf("WEBAUTHN_ORIGIN must contain only scheme, host, and optional port")
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.ToLower(u.Hostname())
+	if host == "" {
+		return "", "", fmt.Errorf("WEBAUTHN_ORIGIN is missing a hostname")
+	}
+	if net.ParseIP(strings.Trim(host, "[]")) != nil {
+		return "", "", fmt.Errorf("WEBAUTHN_ORIGIN must use a domain name, not an IP address")
+	}
+	if scheme != "https" && !(scheme == "http" && host == "localhost") {
+		return "", "", fmt.Errorf("WEBAUTHN_ORIGIN must use https (http is allowed only for localhost)")
+	}
+	if !validWebAuthnDomain(host) {
+		return "", "", fmt.Errorf("WEBAUTHN_ORIGIN contains an invalid hostname")
+	}
+	port := u.Port()
+	if port != "" {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return "", "", fmt.Errorf("WEBAUTHN_ORIGIN contains an invalid port")
+		}
+		if (scheme == "https" && n == 443) || (scheme == "http" && n == 80) {
+			port = ""
+		} else {
+			port = strconv.Itoa(n)
+		}
+	}
+	normalizedRPID := strings.ToLower(rpID)
+	if normalizedRPID != host {
+		return "", "", fmt.Errorf("WEBAUTHN_RP_ID must equal the hostname of WEBAUTHN_ORIGIN")
+	}
+	authority := host
+	if port != "" {
+		authority += ":" + port
+	}
+	return scheme + "://" + authority, normalizedRPID, nil
+}
+
+func validWebAuthnDomain(host string) bool {
+	if host == "" || len(host) > 253 || strings.HasPrefix(host, ".") || strings.HasSuffix(host, ".") {
+		return false
+	}
+	for _, label := range strings.Split(host, ".") {
+		if label == "" || len(label) > 63 || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
+			return false
+		}
+		for _, r := range label {
+			if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func env(key, fallback string) string {

@@ -2144,6 +2144,171 @@ code,
   white-space: nowrap;
 }
 
+/* Passkeys */
+.passkey-panel .panel-head {
+  align-items: flex-start;
+}
+
+.passkey-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.passkey-setup-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 17px 21px 20px;
+  padding: 15px 16px;
+  border: 1px dashed #cbd5e1;
+  border-radius: 13px;
+  color: #64748b;
+  background: #f8fafc;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.passkey-setup-note > svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: #d97706;
+}
+
+.passkey-setup-note strong {
+  display: block;
+  margin-bottom: 3px;
+  color: #334155;
+  font-size: 13px;
+}
+
+.passkey-setup-note p {
+  margin: 0;
+}
+
+.passkey-setup-note code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  color: #475569;
+  background: #e2e8f0;
+  font-size: 10.8px;
+}
+
+.passkey-panel > .notice {
+  margin: 14px 21px 0;
+}
+
+.passkey-panel > .notice + .passkey-list {
+  margin-top: 14px;
+}
+
+.passkey-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.passkey-card {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 15px 21px;
+  border-bottom: 1px solid #f0f3f8;
+}
+
+.passkey-card:last-child {
+  border-bottom: 0;
+}
+
+.passkey-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  color: #4338ca;
+  background: #eef2ff;
+}
+
+.passkey-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.passkey-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.passkey-title strong {
+  color: #243246;
+  font-size: 12.8px;
+  font-weight: 650;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.passkey-sync {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.passkey-sync.synced {
+  border-color: #a7f3d0;
+  color: #047857;
+  background: #ecfdf5;
+}
+
+.passkey-sync.eligible {
+  border-color: #fde68a;
+  color: #b45309;
+  background: #fffbeb;
+}
+
+.passkey-sync.bound {
+  border-color: #e2e8f0;
+  color: #475569;
+  background: #f1f5f9;
+}
+
+.passkey-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 13px;
+  margin-top: 4px;
+  color: #8a97aa;
+  font-size: 10.8px;
+}
+
+.passkey-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: 0 0 auto;
+  gap: 6px;
+}
+
+.passkey-footnote {
+  padding: 13px 21px 17px;
+  border-top: 1px solid #f0f3f8;
+  color: #8a97aa;
+  background: #fbfcfe;
+  font-size: 11px;
+  line-height: 1.65;
+}
+
 /* Recovery codes */
 .recovery-panel {
   padding: 17px;
@@ -2429,6 +2594,50 @@ code,
   color: #a5b4fc;
 }
 
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 19px 0 14px;
+  color: #9aa6b9;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  flex: 1;
+  height: 1px;
+  background: #e9eef6;
+  content: "";
+}
+
+.auth-step .passkey-button {
+  min-height: 43px;
+}
+
+.passkey-hint {
+  margin-top: 10px;
+  color: #8a97aa;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.passkey-notice {
+  padding: 10px 12px;
+  border: 1px solid #fde68a;
+  border-radius: 10px;
+  color: #92400e;
+  background: #fffbeb;
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.auth-step .passkey-notice {
+  margin-top: 12px;
+}
+
 .text-link {
   align-self: flex-start;
   margin-top: 16px;
@@ -2682,6 +2891,13 @@ code,
   .chart-card .panel-head { flex-direction: column; gap: 7px; }
   .device-card { flex-wrap: wrap; }
   .device-expiry { flex-basis: 100%; text-align: left; padding-left: 51px; }
+  .passkey-panel .panel-head { flex-direction: column; align-items: stretch; gap: 12px; }
+  .passkey-toolbar { justify-content: flex-start; }
+  .passkey-card { flex-wrap: wrap; }
+  .passkey-actions { flex-basis: 100%; justify-content: flex-start; padding-left: 51px; }
+  .passkey-panel > .notice { margin-left: 17px; margin-right: 17px; }
+  .passkey-setup-note { margin-left: 17px; margin-right: 17px; }
+  .passkey-footnote { padding-left: 17px; padding-right: 17px; }
   .modal-backdrop { padding: 12px; }
   .modal { max-height: calc(100vh - 24px); border-radius: 16px; }
   .modal-head,
@@ -2713,6 +2929,9 @@ code,
   .recovery-grid { grid-template-columns: 1fr; }
   .detail-grid { grid-template-columns: 1fr; }
   .settings-actions .btn { flex: 1 1 auto; }
+  .passkey-actions { padding-left: 0; }
+  .passkey-toolbar { width: 100%; }
+  .passkey-toolbar .btn { flex: 1 1 auto; }
   .segmented button { padding: 0 8px; font-size: 10.8px; }
   .auth-panel { padding: 22px 13px; }
   .auth-card { padding: 24px 18px; }

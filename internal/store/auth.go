@@ -20,6 +20,7 @@ type Admin struct {
 	TOTPSecretEnc        string
 	TOTPPendingSecretEnc string
 	TOTPEnabled          bool
+	WebAuthnUserHandle   string
 	CreatedAt            int64
 	UpdatedAt            int64
 }
@@ -64,9 +65,9 @@ func (s *Store) GetAdmin(ctx context.Context) (*Admin, error) {
 	var a Admin
 	var enabled int
 	err := s.db.QueryRowContext(ctx, `SELECT id, username, password_hash, totp_secret_enc,
-		totp_pending_secret_enc, totp_enabled, created_at, updated_at FROM admins WHERE id = 1`).
+		totp_pending_secret_enc, totp_enabled, webauthn_user_handle, created_at, updated_at FROM admins WHERE id = 1`).
 		Scan(&a.ID, &a.Username, &a.PasswordHash, &a.TOTPSecretEnc, &a.TOTPPendingSecretEnc,
-			&enabled, &a.CreatedAt, &a.UpdatedAt)
+			&enabled, &a.WebAuthnUserHandle, &a.CreatedAt, &a.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -312,6 +313,9 @@ func (s *Store) CleanupExpired(ctx context.Context) error {
 		return err
 	}
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM trusted_devices WHERE expires_at <= ?`, now); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM webauthn_ceremonies WHERE expires_at <= ?`, now); err != nil {
 		return err
 	}
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM recovery_codes WHERE used_at IS NOT NULL AND used_at < ?`, now-30*24*3600*1000)

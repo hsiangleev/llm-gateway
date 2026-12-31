@@ -64,7 +64,10 @@ func run() error {
 		slog.Info("existing admin username is kept; ADMIN_USERNAME only seeds a new database", "stored_username", admin.Username)
 	}
 
-	srv := server.New(cfg, st, cipher)
+	srv, err := server.New(cfg, st, cipher)
+	if err != nil {
+		return err
+	}
 	httpServer := &http.Server{
 		Addr:              cfg.ListenAddr,
 		Handler:           srv.Handler(),
