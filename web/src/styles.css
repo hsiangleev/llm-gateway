@@ -259,6 +259,105 @@ code,
   background-position: right 12px center;
 }
 
+.model-combobox {
+  position: relative;
+  min-width: 0;
+}
+
+.model-combobox-control {
+  position: relative;
+}
+
+.model-combobox-input {
+  padding-right: 36px;
+}
+
+.model-combobox-icon {
+  position: absolute;
+  top: 50%;
+  right: 11px;
+  display: grid;
+  place-items: center;
+  color: #94a3b8;
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+
+.model-combobox-menu {
+  display: flex;
+  flex-direction: column;
+  max-height: 220px;
+  margin-top: 6px;
+  padding: 4px;
+  border: 1px solid #dbe4f0;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 14px 30px rgba(15, 23, 42, 0.1);
+  overflow-y: auto;
+}
+
+.model-combobox-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 9px;
+  border: 0;
+  border-radius: 7px;
+  color: #334155;
+  background: transparent;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.model-combobox-option:hover,
+.model-combobox-option.active {
+  color: #3730a3;
+  background: #eef2ff;
+}
+
+.model-combobox-option.selected {
+  font-weight: 650;
+}
+
+.model-combobox-option svg {
+  flex: 0 0 auto;
+  color: var(--brand);
+}
+
+.model-combobox-empty,
+.model-combobox-more {
+  padding: 9px 10px;
+  color: #8a97aa;
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.model-combobox-more {
+  border-top: 1px solid #eef2f7;
+}
+
+.model-list-status-error {
+  color: #b45309;
+}
+
+.model-list-retry {
+  margin-left: 6px;
+  padding: 0;
+  border: 0;
+  color: var(--brand);
+  background: transparent;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.model-list-retry:hover {
+  text-decoration: underline;
+}
+
 .code-input {
   width: 100%;
   height: 58px;

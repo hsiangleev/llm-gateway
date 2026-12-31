@@ -37,6 +37,7 @@ func TestProtectedRoutesRejectUnauthenticatedAndPendingSessions(t *testing.T) {
 		{http.MethodPost, "/api/channels"},
 		{http.MethodPatch, "/api/channels/1"},
 		{http.MethodDelete, "/api/channels/1"},
+		{http.MethodGet, "/api/channels/1/models"},
 		{http.MethodGet, "/api/routes"},
 		{http.MethodPost, "/api/routes"},
 		{http.MethodPatch, "/api/routes/1"},

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Loader2, Pencil, Plus, Search, Trash2, Waypoints } from "lucide-react";
 import { api, type Capability, type ChannelInfo, type RouteInfo } from "../api";
 import { ConfirmDialog, Modal } from "../components/Modal";
+import { ModelCombobox } from "../components/ModelCombobox";
 import { EmptyState, LoadingBlock, PageHeader, Toggle } from "../components/ui";
 import { capabilityLabel, errorMessage } from "../utils";
 import { useToast } from "../toast";
@@ -45,6 +46,10 @@ export function RoutesPage() {
   const [togglingId, setTogglingId] = useState<number | null>(null);
   const [deleting, setDeleting] = useState<RouteInfo | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
+  const [upstreamModels, setUpstreamModels] = useState<string[]>([]);
+  const [modelListLoading, setModelListLoading] = useState(false);
+  const [modelListFailed, setModelListFailed] = useState(false);
+  const [modelReloadKey, setModelReloadKey] = useState(0);
 
   const load = async () => {
     setLoading(true);
@@ -67,6 +72,32 @@ export function RoutesPage() {
     void load();
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    setUpstreamModels([]);
+    setModelListFailed(false);
+    if (!formMode || !form.channelId) {
+      setModelListLoading(false);
+      return;
+    }
+    setModelListLoading(true);
+    api
+      .get<{ models: string[] }>(`/api/channels/${form.channelId}/models`)
+      .then((data) => {
+        if (!active) return;
+        setUpstreamModels(Array.isArray(data.models) ? data.models : []);
+      })
+      .catch(() => {
+        if (active) setModelListFailed(true);
+      })
+      .finally(() => {
+        if (active) setModelListLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [formMode, form.channelId, modelReloadKey]);
+
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase();
     if (!needle) return routes;
@@ -84,6 +115,9 @@ export function RoutesPage() {
       return;
     }
     setEditing(null);
+    setUpstreamModels([]);
+    setModelListFailed(false);
+    setModelListLoading(true);
     setForm({ ...emptyForm, channelId: String(channels.find((channel) => channel.enabled)?.id ?? channels[0].id) });
     setFormError("");
     setFormMode("create");
@@ -91,6 +125,9 @@ export function RoutesPage() {
 
   const openEdit = (route: RouteInfo) => {
     setEditing(route);
+    setUpstreamModels([]);
+    setModelListFailed(false);
+    setModelListLoading(true);
     setForm({
       alias: route.alias,
       capability: route.capability,
@@ -109,6 +146,14 @@ export function RoutesPage() {
     setEditing(null);
     setFormError("");
   };
+
+  const modelListStatus = modelListLoading
+    ? "正在获取上游模型列表…"
+    : modelListFailed
+      ? "未获取到模型列表，可直接手动输入。"
+      : upstreamModels.length > 0
+        ? `已获取 ${upstreamModels.length} 个模型，输入可筛选。`
+        : "上游未返回模型列表，可直接手动输入。";
 
   const submitForm = async (event: FormEvent) => {
     event.preventDefault();
@@ -386,7 +431,12 @@ export function RoutesPage() {
                 <select
                   className="text-input select-input"
                   value={form.channelId}
-                  onChange={(event) => setForm({ ...form, channelId: event.target.value })}
+                  onChange={(event) => {
+                    setUpstreamModels([]);
+                    setModelListFailed(false);
+                    setModelListLoading(true);
+                    setForm({ ...form, channelId: event.target.value });
+                  }}
                 >
                   {channels.map((channel) => (
                     <option key={channel.id} value={channel.id}>
@@ -395,17 +445,34 @@ export function RoutesPage() {
                   ))}
                 </select>
               </label>
-              <label className="field">
+              <div className="field">
                 <span>上游模型名</span>
-                <input
-                  className="text-input mono"
+                <ModelCombobox
+                  id="route-upstream-model"
                   value={form.upstreamModel}
-                  onChange={(event) => setForm({ ...form, upstreamModel: event.target.value })}
-                  placeholder="例如：deepseek-chat"
-                  spellCheck={false}
+                  onChange={(value) => setForm({ ...form, upstreamModel: value })}
+                  models={upstreamModels}
+                  loading={modelListLoading}
                 />
                 <small>转发到上游时会把 model 改写为这个名称。</small>
-              </label>
+                <small className={`model-list-status${modelListFailed ? " model-list-status-error" : ""}`}>
+                  {modelListStatus}
+                  {!modelListLoading && formMode && (
+                    <button
+                      type="button"
+                      className="model-list-retry"
+                      onClick={() => {
+                        setUpstreamModels([]);
+                        setModelListFailed(false);
+                        setModelListLoading(true);
+                        setModelReloadKey((value) => value + 1);
+                      }}
+                    >
+                      {modelListFailed || upstreamModels.length === 0 ? "重试" : "刷新"}
+                    </button>
+                  )}
+                </small>
+              </div>
             </div>
             <div className="form-grid two">
               <label className="field">

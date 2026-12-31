@@ -133,6 +133,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/channels", s.active(s.handleChannelsCreate))
 	mux.Handle("PATCH /api/channels/{id}", s.active(s.handleChannelsUpdate))
 	mux.Handle("DELETE /api/channels/{id}", s.active(s.handleChannelsDelete))
+	mux.Handle("GET /api/channels/{id}/models", s.active(s.handleChannelModels))
 
 	mux.Handle("GET /api/routes", s.active(s.handleRoutesList))
 	mux.Handle("POST /api/routes", s.active(s.handleRoutesCreate))
