@@ -64,19 +64,26 @@ func (s *Server) relayBufferedSuccess(w http.ResponseWriter, r *http.Request, tr
 
 func (s *Server) relayStreamSuccess(w http.ResponseWriter, r *http.Request, tr *relayTrace,
 	route *store.RelayRoute, started time.Time, resp *http.Response) {
-	written, usage, err, writeFailed := proxySSE(w, resp)
+	written, usage, streamFailure, err, writeFailed := proxySSE(w, resp)
 	_ = resp.Body.Close()
 	tr.applyUsage(usage)
 	tr.log.ResponseBytes = written
+	if writeFailed || r.Context().Err() != nil {
+		tr.fail(resp.StatusCode, "canceled", "client_canceled", "client disconnected during streaming")
+		s.recordAttempt(tr, route, started, resp.StatusCode, "canceled", "client_canceled", "client disconnected during streaming")
+		return
+	}
+	if streamFailure != nil {
+		slog.Warn("upstream stream reported a terminal error", "code", streamFailure.Code,
+			"channel_id", route.ChannelID, "request_id", tr.log.RequestID)
+		tr.fail(resp.StatusCode, "error", streamFailure.Code, streamFailure.Message)
+		s.recordAttempt(tr, route, started, resp.StatusCode, "error", streamFailure.Code, streamFailure.Message)
+		return
+	}
 	if err == nil {
 		tr.log.Status = "success"
 		tr.log.StatusCode = resp.StatusCode
 		s.recordAttempt(tr, route, started, resp.StatusCode, "success", "", "")
-		return
-	}
-	if writeFailed || r.Context().Err() != nil {
-		tr.fail(resp.StatusCode, "canceled", "client_canceled", "client disconnected during streaming")
-		s.recordAttempt(tr, route, started, resp.StatusCode, "canceled", "client_canceled", "client disconnected during streaming")
 		return
 	}
 	slog.Warn("stream read failed", "error", err, "channel_id", route.ChannelID, "request_id", tr.log.RequestID)
@@ -86,7 +93,7 @@ func (s *Server) relayStreamSuccess(w http.ResponseWriter, r *http.Request, tr *
 
 // proxySSE relays every byte line-by-line while extracting usage from data:
 // events. Headers must not have been written yet.
-func proxySSE(w http.ResponseWriter, resp *http.Response) (written int64, usage *usageInfo, err error, writeFailed bool) {
+func proxySSE(w http.ResponseWriter, resp *http.Response) (written int64, usage *usageInfo, streamFailure *upstreamStreamFailure, err error, writeFailed bool) {
 	copyResponseHeaders(w.Header(), resp.Header, true)
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(resp.StatusCode)
@@ -98,10 +105,13 @@ func proxySSE(w http.ResponseWriter, resp *http.Response) (written int64, usage 
 			if u := usageFromSSELine(line); u != nil {
 				usage = u
 			}
+			if failure := streamFailureFromSSELine(line); failure != nil && streamFailure == nil {
+				streamFailure = failure
+			}
 			n, writeErr := w.Write(line)
 			written += int64(n)
 			if writeErr != nil {
-				return written, usage, writeErr, true
+				return written, usage, streamFailure, writeErr, true
 			}
 			if flusher != nil {
 				flusher.Flush()
@@ -109,9 +119,9 @@ func proxySSE(w http.ResponseWriter, resp *http.Response) (written int64, usage 
 		}
 		if readErr != nil {
 			if errors.Is(readErr, io.EOF) {
-				return written, usage, nil, false
+				return written, usage, streamFailure, nil, false
 			}
-			return written, usage, readErr, false
+			return written, usage, streamFailure, readErr, false
 		}
 	}
 }
