@@ -179,33 +179,39 @@ export function DashboardPage() {
             <Activity size={19} />
           </div>
           <div className="quick-addresses">
-            <div className="quick-address-row">
-              <div className="quick-address-copy">
-                <div className="quick-label">{internalBaseURL ? "当前访问入口" : "OpenAI 兼容入口"}</div>
-                <code>{baseURL}</code>
-              </div>
+            <div className="quick-address-item">
+              <span className="quick-tag" title={internalBaseURL ? "当前访问入口" : "OpenAI 兼容入口"}>
+                {internalBaseURL ? "当前" : "API"}
+              </span>
+              <code title={baseURL}>{baseURL}</code>
               <CopyButton
                 text={baseURL}
+                iconOnly
                 label={internalBaseURL ? "复制当前地址" : "复制地址"}
-                className="btn btn-secondary btn-sm"
+                className="icon-btn small quick-copy-btn"
               />
             </div>
             {internalBaseURL && (
-              <div className="quick-address-row">
-                <div className="quick-address-copy">
-                  <div className="quick-label">内网 API 入口</div>
-                  <code>{internalBaseURL}</code>
-                </div>
-                <CopyButton text={internalBaseURL} label="复制内网地址" className="btn btn-secondary btn-sm" />
+              <div className="quick-address-item">
+                <span className="quick-tag internal" title="内网 API 入口">内网</span>
+                <code title={internalBaseURL}>{internalBaseURL}</code>
+                <CopyButton
+                  text={internalBaseURL}
+                  iconOnly
+                  label="复制内网地址"
+                  className="icon-btn small quick-copy-btn"
+                />
               </div>
             )}
           </div>
         </div>
         <div className="quick-endpoints">
-          <span><b>POST</b> /chat/completions</span>
-          <span><b>POST</b> /images/generations</span>
-          <span><b>POST</b> /images/edits</span>
-          <span><b>GET</b> /models</span>
+          <span title="POST /v1/chat/completions & /v1/images/generations & /v1/images/edits">
+            <b>POST</b> /chat/completions · /images/generations · /images/edits
+          </span>
+          <span title="GET /v1/models">
+            <b>GET</b> /models
+          </span>
         </div>
       </div>
 
