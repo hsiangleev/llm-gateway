@@ -12,11 +12,65 @@ const metricMeta: Record<MetricKey, { label: string; color: string; dashed?: boo
 };
 
 const CHART_WIDTH = 960;
-const CHART_HEIGHT = 300;
+const CHART_HEIGHT = 224;
 const PAD_LEFT = 28;
 const PAD_RIGHT = 18;
-const PAD_TOP = 14;
-const PAD_BOTTOM = 32;
+const PAD_TOP = 12;
+const PAD_BOTTOM = 26;
+
+interface ChartPoint {
+  x: number;
+  y: number;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+// Monotone cubic Hermite interpolation keeps the joins smooth without
+// overshooting below the baseline or above the local peaks.
+function smoothPath(points: ChartPoint[]): string {
+  if (points.length === 0) return "";
+  if (points.length === 1) return `M${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
+  if (points.length === 2) {
+    return `M${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)} L${points[1].x.toFixed(1)} ${points[1].y.toFixed(1)}`;
+  }
+  const h: number[] = [];
+  const delta: number[] = [];
+  for (let index = 0; index < points.length - 1; index += 1) {
+    const width = points[index + 1].x - points[index].x;
+    h.push(width);
+    delta.push(width === 0 ? 0 : (points[index + 1].y - points[index].y) / width);
+  }
+  const slopes = new Array<number>(points.length).fill(0);
+  slopes[0] = delta[0];
+  slopes[points.length - 1] = delta[delta.length - 1];
+  for (let index = 1; index < points.length - 1; index += 1) {
+    const before = delta[index - 1];
+    const after = delta[index];
+    if (before * after <= 0) {
+      slopes[index] = 0;
+    } else {
+      const w1 = 2 * h[index] + h[index - 1];
+      const w2 = h[index] + 2 * h[index - 1];
+      slopes[index] = (w1 + w2) / (w1 / before + w2 / after);
+    }
+  }
+  let path = `M${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
+  for (let index = 0; index < points.length - 1; index += 1) {
+    const start = points[index];
+    const end = points[index + 1];
+    const width = h[index];
+    const minY = Math.min(start.y, end.y);
+    const maxY = Math.max(start.y, end.y);
+    const cp1x = start.x + width / 3;
+    const cp1y = clamp(start.y + (slopes[index] * width) / 3, minY, maxY);
+    const cp2x = end.x - width / 3;
+    const cp2y = clamp(end.y - (slopes[index + 1] * width) / 3, minY, maxY);
+    path += ` C${cp1x.toFixed(1)} ${cp1y.toFixed(1)},${cp2x.toFixed(1)} ${cp2y.toFixed(1)},${end.x.toFixed(1)} ${end.y.toFixed(1)}`;
+  }
+  return path;
+}
 
 function metricValue(metric: MetricKey, point: StatSeries): number | null {
   switch (metric) {
@@ -25,7 +79,9 @@ function metricValue(metric: MetricKey, point: StatSeries): number | null {
     case "requests":
       return point.requests;
     case "cache":
-      return cacheHitPercent(point);
+      // A bucket without input has a 0% hit rate so the line stays continuous
+      // instead of leaving gaps between active hours/months.
+      return cacheHitPercent(point) ?? 0;
   }
 }
 
@@ -76,20 +132,15 @@ export function UsageTrendChart({ series, granularity }: { series: StatSeries[];
   const paths = useMemo(() => {
     const result: Partial<Record<MetricKey, string>> = {};
     for (const metric of metricOrder) {
-      let drawing = false;
-      let path = "";
+      const points: ChartPoint[] = [];
       series.forEach((point, index) => {
         const value = metricValue(metric, point);
-        if (value === null) {
-          drawing = false;
-          return;
-        }
+        if (value === null) return;
         const x = series.length > 1 ? PAD_LEFT + step * index : PAD_LEFT + plotW / 2;
         const y = PAD_TOP + plotH - (Math.min(value, maxima[metric]) / Math.max(1, maxima[metric])) * plotH;
-        path += `${drawing ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)} `;
-        drawing = true;
+        points.push({ x, y });
       });
-      result[metric] = path;
+      result[metric] = smoothPath(points);
     }
     return result;
   }, [series, maxima, plotW, plotH, step]);
@@ -153,10 +204,10 @@ export function UsageTrendChart({ series, granularity }: { series: StatSeries[];
                   d={paths[metric]}
                   fill="none"
                   stroke={metricMeta[metric].color}
-                  strokeWidth={2.2}
+                  strokeWidth={1.4}
                   strokeLinecap="round"
                   strokeLinejoin="round"
-                  strokeDasharray={metricMeta[metric].dashed ? "6 5" : undefined}
+                  strokeDasharray={metricMeta[metric].dashed ? "5 4" : undefined}
                   className="trend-line"
                 />
               )}
@@ -168,10 +219,10 @@ export function UsageTrendChart({ series, granularity }: { series: StatSeries[];
                     key={`${metric}-${point.day}`}
                     cx={xFor(index)}
                     cy={yFor(metric, value)}
-                    r={hoverIndex === index ? 4.2 : 2.4}
+                    r={hoverIndex === index ? 3.8 : 1.9}
                     fill={metricMeta[metric].color}
                     stroke="#fff"
-                    strokeWidth={1.5}
+                    strokeWidth={1.2}
                     className="trend-dot"
                   />
                 );
