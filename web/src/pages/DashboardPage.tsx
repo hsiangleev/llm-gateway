@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   Activity,
   BarChart3,
+  Database,
   Image,
   MessageSquare,
   RefreshCw,
@@ -15,7 +16,15 @@ import {
   type StatSeries,
   type StatsResult,
 } from "../api";
-import { errorMessage, formatCompact, formatDayLabel, formatNumber, formatTokenCount, successRate } from "../utils";
+import {
+  cacheHitRate,
+  errorMessage,
+  formatCompact,
+  formatDayLabel,
+  formatNumber,
+  formatTokenCount,
+  successRate,
+} from "../utils";
 import { CopyButton, EmptyState, PageHeader, Spinner } from "../components/ui";
 
 const ranges = [
@@ -156,18 +165,6 @@ export function DashboardPage() {
         <>
           <section className="stat-cards" aria-label="关键指标">
             <div className="stat-card">
-              <div className="stat-icon blue"><MessageSquare size={19} /></div>
-              <div className="stat-label">请求总数</div>
-              <div className="stat-value">{formatNumber(totals.requests)}</div>
-              <div className="stat-foot">成功 {formatNumber(totals.success)} · 失败 {formatNumber(totals.failed)}</div>
-            </div>
-            <div className="stat-card">
-              <div className="stat-icon green"><ShieldCheck size={19} /></div>
-              <div className="stat-label">成功率</div>
-              <div className="stat-value">{successRate(totals)}</div>
-              <div className="stat-foot">仅统计已结束的请求</div>
-            </div>
-            <div className="stat-card">
               <div className="stat-icon violet"><TrendingUp size={19} /></div>
               <div className="stat-label">Token 总量</div>
               <div className="stat-value" title={`${formatNumber(totals.total_tokens)} tokens`}>
@@ -176,6 +173,23 @@ export function DashboardPage() {
               <div className="stat-foot">
                 输入 {formatTokenCount(totals.prompt_tokens)} · 输出 {formatTokenCount(totals.completion_tokens)}
               </div>
+            </div>
+            <div className="stat-card">
+              <div className="stat-icon green"><Database size={19} /></div>
+              <div className="stat-label">缓存率</div>
+              <div className="stat-value">{cacheHitRate(totals)}</div>
+              <div
+                className="stat-foot"
+                title={`缓存 ${formatNumber(totals.cached_tokens)} / 输入 ${formatNumber(totals.prompt_tokens)} tokens`}
+              >
+                缓存命中 {formatTokenCount(totals.cached_tokens)} / 输入 {formatTokenCount(totals.prompt_tokens)}
+              </div>
+            </div>
+            <div className="stat-card">
+              <div className="stat-icon blue"><MessageSquare size={19} /></div>
+              <div className="stat-label">请求总数</div>
+              <div className="stat-value">{formatNumber(totals.requests)}</div>
+              <div className="stat-foot">成功 {formatNumber(totals.success)} · 失败 {formatNumber(totals.failed)}</div>
             </div>
             <div className="stat-card">
               <div className="stat-icon amber"><Image size={19} /></div>

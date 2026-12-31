@@ -136,6 +136,11 @@ export function successRate(values: { requests: number; success: number }): stri
   return `${((values.success / values.requests) * 100).toFixed(1)}%`;
 }
 
+export function cacheHitRate(values: { prompt_tokens: number; cached_tokens: number }): string {
+  if (!values.prompt_tokens) return "—";
+  return `${((values.cached_tokens / values.prompt_tokens) * 100).toFixed(1)}%`;
+}
+
 export async function copyToClipboard(text: string): Promise<boolean> {
   try {
     if (navigator.clipboard && window.isSecureContext) {
