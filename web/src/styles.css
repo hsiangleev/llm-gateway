@@ -3336,9 +3336,16 @@ code,
 }
 
 @media (max-width: 1000px) {
-  .app-shell { grid-template-columns: 1fr; }
+  .app-shell {
+    grid-template-columns: 1fr;
+    /* Keep the auto-sized nav row at its content height; otherwise a short
+       page (like the chat playground fitted to the viewport) leaves free
+       space in the 100vh grid that stretches the horizontal menu bar. */
+    align-content: start;
+  }
   .sidebar {
     position: static;
+    align-self: start;
     flex-direction: row;
     align-items: center;
     gap: 16px;
