@@ -15,13 +15,15 @@ import {
   type StatSeries,
   type StatsResult,
 } from "../api";
-import { errorMessage, formatCompact, formatDayLabel, formatNumber, successRate } from "../utils";
+import { errorMessage, formatCompact, formatDayLabel, formatNumber, formatTokenCount, successRate } from "../utils";
 import { CopyButton, EmptyState, PageHeader, Spinner } from "../components/ui";
 
 const ranges = [
+  { value: 1, label: "今日" },
   { value: 7, label: "近 7 天" },
   { value: 30, label: "近 30 天" },
   { value: 90, label: "近 90 天" },
+  { value: 365, label: "近一年" },
 ];
 
 function loadingSeries(days: number): StatSeries[] {
@@ -168,8 +170,12 @@ export function DashboardPage() {
             <div className="stat-card">
               <div className="stat-icon violet"><TrendingUp size={19} /></div>
               <div className="stat-label">Token 总量</div>
-              <div className="stat-value">{formatNumber(totals.total_tokens)}</div>
-              <div className="stat-foot">输入 {formatNumber(totals.prompt_tokens)} · 输出 {formatNumber(totals.completion_tokens)}</div>
+              <div className="stat-value" title={`${formatNumber(totals.total_tokens)} tokens`}>
+                {formatTokenCount(totals.total_tokens)}
+              </div>
+              <div className="stat-foot">
+                输入 {formatTokenCount(totals.prompt_tokens)} · 输出 {formatTokenCount(totals.completion_tokens)}
+              </div>
             </div>
             <div className="stat-card">
               <div className="stat-icon amber"><Image size={19} /></div>
@@ -200,8 +206,8 @@ export function DashboardPage() {
               legend={
                 <>
                   <span><i className="dot token" />总 Token</span>
-                  <span>输入 {formatNumber(totals.prompt_tokens)}</span>
-                  <span>输出 {formatNumber(totals.completion_tokens)}</span>
+                  <span title={`${formatNumber(totals.prompt_tokens)} tokens`}>输入 {formatTokenCount(totals.prompt_tokens)}</span>
+                  <span title={`${formatNumber(totals.completion_tokens)} tokens`}>输出 {formatTokenCount(totals.completion_tokens)}</span>
                 </>
               }
             >
@@ -274,10 +280,12 @@ function axisValues(maxValue: number, count = 4): number[] {
 function ChartFrame({
   series,
   max,
+  formatAxis = formatCompact,
   children,
 }: {
   series: StatSeries[];
   max: number;
+  formatAxis?: (value: number) => string;
   children: ReactNode;
 }) {
   const plotW = CHART_WIDTH - PAD_LEFT - PAD_RIGHT;
@@ -302,7 +310,7 @@ function ChartFrame({
           <g key={value}>
             <line x1={PAD_LEFT} x2={CHART_WIDTH - PAD_RIGHT} y1={y} y2={y} className="chart-grid" />
             <text x={PAD_LEFT - 9} y={y + 4} textAnchor="end" className="chart-axis-text">
-              {formatCompact(value)}
+              {formatAxis(value)}
             </text>
           </g>
         );
@@ -357,13 +365,13 @@ function TokensChart({ series }: { series: StatSeries[] }) {
   const step = plotW / Math.max(1, series.length);
   const barWidth = Math.max(2, Math.min(22, step * 0.56));
   return (
-    <ChartFrame series={series} max={max}>
+    <ChartFrame series={series} max={max} formatAxis={formatTokenCount}>
       {series.map((item, index) => {
         const x = PAD_LEFT + step * index + (step - barWidth) / 2;
         const height = (item.total_tokens / max) * plotH;
         return (
           <g key={item.day}>
-            <title>{`${item.day}：${item.total_tokens} tokens（输入 ${item.prompt_tokens}，输出 ${item.completion_tokens}）`}</title>
+            <title>{`${item.day}：${formatNumber(item.total_tokens)} tokens（输入 ${formatNumber(item.prompt_tokens)}，输出 ${formatNumber(item.completion_tokens)}）`}</title>
             <rect x={x} y={PAD_TOP + plotH - height} width={barWidth} height={Math.max(1, height)} rx={Math.min(4, barWidth / 2)} fill="url(#tokenBar)" />
           </g>
         );
@@ -414,7 +422,9 @@ function BreakdownTable({
                   </td>
                   <td className="num">{formatNumber(row.requests)}</td>
                   <td className="num">{row.requests ? successRate(row) : "—"}</td>
-                  <td className="num">{formatNumber(row.total_tokens)}</td>
+                  <td className="num" title={`${formatNumber(row.total_tokens)} tokens`}>
+                    {formatTokenCount(row.total_tokens)}
+                  </td>
                   <td className="num">{formatNumber(row.images)}</td>
                 </tr>
               ))}
@@ -468,7 +478,9 @@ function ModelBreakdown({ rows, total }: { rows: StatByModel[]; total: number })
                     </span>
                   </td>
                   <td className="num">{formatNumber(row.requests)}</td>
-                  <td className="num">{formatNumber(row.total_tokens)}</td>
+                  <td className="num" title={`${formatNumber(row.total_tokens)} tokens`}>
+                    {formatTokenCount(row.total_tokens)}
+                  </td>
                   <td className="num">{formatNumber(row.images)}</td>
                 </tr>
               ))}

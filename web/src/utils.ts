@@ -2,6 +2,7 @@ import { ApiError, type Capability, type RequestLog } from "./api";
 
 const numberFormatter = new Intl.NumberFormat("zh-CN");
 const compactFormatter = new Intl.NumberFormat("zh-CN", { notation: "compact", maximumFractionDigits: 1 });
+const tokenFormatter = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 const dateTimeFormatter = new Intl.DateTimeFormat("zh-CN", {
   year: "numeric",
   month: "2-digit",
@@ -27,6 +28,11 @@ export function formatNumber(value: number | null | undefined): string {
 
 export function formatCompact(value: number): string {
   return compactFormatter.format(value);
+}
+
+export function formatTokenCount(value: number | null | undefined): string {
+  if (value === null || value === undefined) return "—";
+  return tokenFormatter.format(value);
 }
 
 export function formatDateTime(ms?: number | null): string {

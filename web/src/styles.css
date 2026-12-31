@@ -1295,11 +1295,17 @@ code,
 /* Dashboard */
 .segmented {
   display: inline-flex;
+  max-width: 100%;
+  overflow-x: auto;
   gap: 2px;
   padding: 3px;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: #fff;
+}
+
+.segmented::-webkit-scrollbar {
+  display: none;
 }
 
 .segmented button {

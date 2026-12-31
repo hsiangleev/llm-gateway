@@ -121,8 +121,8 @@ func (s *Server) handleLogDetail(w http.ResponseWriter, r *http.Request, _ *stor
 
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request, _ *store.Session) {
 	days := queryInt(r, "days", 7)
-	if days < 1 || days > 90 {
-		writeError(w, http.StatusBadRequest, "invalid_days", "统计天数必须在 1 到 90 之间")
+	if days < 1 || days > 365 {
+		writeError(w, http.StatusBadRequest, "invalid_days", "统计天数必须在 1 到 365 之间")
 		return
 	}
 	loc := s.cfg.Timezone
