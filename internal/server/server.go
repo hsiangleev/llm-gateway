@@ -143,6 +143,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/logs", s.active(s.handleLogsList))
 	mux.Handle("GET /api/logs/{id}", s.active(s.handleLogDetail))
 	mux.Handle("GET /api/stats", s.active(s.handleStats))
+	mux.Handle("GET /api/stats/calendar", s.active(s.handleStatsCalendar))
 
 	mux.HandleFunc("/", s.handleStatic)
 

@@ -45,6 +45,7 @@ func TestProtectedRoutesRejectUnauthenticatedAndPendingSessions(t *testing.T) {
 		{http.MethodGet, "/api/logs"},
 		{http.MethodGet, "/api/logs/1"},
 		{http.MethodGet, "/api/stats"},
+		{http.MethodGet, "/api/stats/calendar"},
 	}
 	for _, tc := range protectedAdminRoutes {
 		body := []byte(nil)

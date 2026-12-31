@@ -3,6 +3,13 @@ package store
 import (
 	"context"
 	"database/sql"
+	"time"
+)
+
+const (
+	StatsGranularityHour  = "hour"
+	StatsGranularityDay   = "day"
+	StatsGranularityMonth = "month"
 )
 
 type StatValues struct {
@@ -39,13 +46,15 @@ type StatByEndpoint struct {
 }
 
 type StatsResult struct {
-	FromMS     int64            `json:"from_ms"`
-	ToMS       int64            `json:"to_ms"`
-	Totals     StatValues       `json:"totals"`
-	Series     []StatSeries     `json:"series"`
-	ByKey      []StatByKey      `json:"by_key"`
-	ByModel    []StatByModel    `json:"by_model"`
-	ByEndpoint []StatByEndpoint `json:"by_endpoint"`
+	FromMS      int64            `json:"from_ms"`
+	ToMS        int64            `json:"to_ms"`
+	Granularity string           `json:"granularity"`
+	Year        int              `json:"year,omitempty"`
+	Totals      StatValues       `json:"totals"`
+	Series      []StatSeries     `json:"series"`
+	ByKey       []StatByKey      `json:"by_key"`
+	ByModel     []StatByModel    `json:"by_model"`
+	ByEndpoint  []StatByEndpoint `json:"by_endpoint"`
 }
 
 const statValueSelect = `COUNT(*),
@@ -58,33 +67,26 @@ const statValueSelect = `COUNT(*),
 	COALESCE(SUM(COALESCE(image_count, 0)), 0)`
 
 func (s *Store) GetStats(ctx context.Context, fromMS, toMS int64, days []string) (*StatsResult, error) {
-	res := &StatsResult{
-		FromMS: fromMS, ToMS: toMS,
-		Series: []StatSeries{}, ByKey: []StatByKey{}, ByModel: []StatByModel{}, ByEndpoint: []StatByEndpoint{},
+	return s.GetStatsSeries(ctx, fromMS, toMS, days, StatsGranularityDay)
+}
+
+// GetStatsSeries aggregates totals and breakdowns for the requested range and
+// returns the series in hourly, daily, or monthly buckets. Hourly buckets are
+// assigned in the configured gateway timezone so DST and non-UTC offsets stay
+// consistent with usage_day.
+func (s *Store) GetStatsSeries(ctx context.Context, fromMS, toMS int64, keys []string, granularity string) (*StatsResult, error) {
+	series, err := s.buildStatSeries(ctx, fromMS, toMS, keys, granularity)
+	if err != nil {
+		return nil, err
 	}
-	seriesIdx := map[string]int{}
-	for _, d := range days {
-		seriesIdx[d] = len(res.Series)
-		res.Series = append(res.Series, StatSeries{Day: d})
+	res := &StatsResult{
+		FromMS: fromMS, ToMS: toMS, Granularity: granularity,
+		Series: series, ByKey: []StatByKey{}, ByModel: []StatByModel{}, ByEndpoint: []StatByEndpoint{},
 	}
 	baseWhere := `WHERE created_at >= ? AND created_at <= ? AND status <> 'pending'`
 	if err := s.db.QueryRowContext(ctx, `SELECT `+statValueSelect+` FROM requests `+baseWhere, fromMS, toMS).Scan(
 		&res.Totals.Requests, &res.Totals.Success, &res.Totals.Failed, &res.Totals.PromptTokens, &res.Totals.CompletionTokens,
 		&res.Totals.TotalTokens, &res.Totals.CachedTokens, &res.Totals.Images); err != nil {
-		return nil, err
-	}
-	if err := scanStatsGroup(ctx, s, `SELECT usage_day, `+statValueSelect+` FROM requests `+baseWhere+` GROUP BY usage_day`, fromMS, toMS,
-		func(rows *sql.Rows) error {
-			var day string
-			var v StatValues
-			if err := rows.Scan(&day, &v.Requests, &v.Success, &v.Failed, &v.PromptTokens, &v.CompletionTokens, &v.TotalTokens, &v.CachedTokens, &v.Images); err != nil {
-				return err
-			}
-			if idx, ok := seriesIdx[day]; ok {
-				res.Series[idx].StatValues = v
-			}
-			return nil
-		}); err != nil {
 		return nil, err
 	}
 	if err := scanStatsGroup(ctx, s, `SELECT r.api_key_id, COALESCE(MAX(k.name), MAX(r.key_name), ''), `+statValueSelect+`
@@ -128,6 +130,121 @@ func (s *Store) GetStats(ctx context.Context, fromMS, toMS int64, days []string)
 		return nil, err
 	}
 	return res, nil
+}
+
+func (s *Store) buildStatSeries(ctx context.Context, fromMS, toMS int64, keys []string, granularity string) ([]StatSeries, error) {
+	series := make([]StatSeries, 0, len(keys))
+	index := make(map[string]int, len(keys))
+	for _, key := range keys {
+		if _, exists := index[key]; exists {
+			continue
+		}
+		index[key] = len(series)
+		series = append(series, StatSeries{Day: key})
+	}
+	switch granularity {
+	case StatsGranularityHour:
+		if err := s.scanHourlySeries(ctx, fromMS, toMS, index, series); err != nil {
+			return nil, err
+		}
+	case StatsGranularityMonth:
+		if err := s.scanGroupedSeries(ctx, fromMS, toMS, `substr(usage_day, 1, 7)`, index, series); err != nil {
+			return nil, err
+		}
+	default:
+		if err := s.scanGroupedSeries(ctx, fromMS, toMS, `usage_day`, index, series); err != nil {
+			return nil, err
+		}
+	}
+	return series, nil
+}
+
+func (s *Store) scanGroupedSeries(ctx context.Context, fromMS, toMS int64, groupExpr string,
+	index map[string]int, series []StatSeries) error {
+	baseWhere := `WHERE created_at >= ? AND created_at <= ? AND status <> 'pending'`
+	return scanStatsGroup(ctx, s, `SELECT `+groupExpr+`, `+statValueSelect+` FROM requests `+baseWhere+` GROUP BY `+groupExpr,
+		fromMS, toMS, func(rows *sql.Rows) error {
+			var key string
+			var v StatValues
+			if err := rows.Scan(&key, &v.Requests, &v.Success, &v.Failed, &v.PromptTokens, &v.CompletionTokens,
+				&v.TotalTokens, &v.CachedTokens, &v.Images); err != nil {
+				return err
+			}
+			if idx, ok := index[key]; ok {
+				series[idx].StatValues = v
+			}
+			return nil
+		})
+}
+
+func (s *Store) scanHourlySeries(ctx context.Context, fromMS, toMS int64, index map[string]int, series []StatSeries) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT created_at, status, prompt_tokens, completion_tokens,
+		total_tokens, cached_tokens, image_count FROM requests
+		WHERE created_at >= ? AND created_at <= ? AND status <> 'pending'`, fromMS, toMS)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var createdAt int64
+		var status string
+		var prompt, completion, total, cached, images sql.NullInt64
+		if err := rows.Scan(&createdAt, &status, &prompt, &completion, &total, &cached, &images); err != nil {
+			return err
+		}
+		key := time.UnixMilli(createdAt).In(s.loc).Format("2006-01-02T15:00")
+		idx, ok := index[key]
+		if !ok {
+			continue
+		}
+		v := &series[idx].StatValues
+		v.Requests++
+		switch status {
+		case "success":
+			v.Success++
+		case "error", "canceled":
+			v.Failed++
+		}
+		addNullableStatValue(&v.PromptTokens, prompt)
+		addNullableStatValue(&v.CompletionTokens, completion)
+		addNullableStatValue(&v.TotalTokens, total)
+		addNullableStatValue(&v.CachedTokens, cached)
+		addNullableStatValue(&v.Images, images)
+	}
+	return rows.Err()
+}
+
+func addNullableStatValue(dst *int64, value sql.NullInt64) {
+	if value.Valid {
+		*dst += value.Int64
+	}
+}
+
+// GetCalendarSeries returns one bucket per supplied date key without computing
+// totals and breakdowns that the yearly heatmap does not use.
+func (s *Store) GetCalendarSeries(ctx context.Context, fromMS, toMS int64, days []string) ([]StatSeries, error) {
+	return s.buildStatSeries(ctx, fromMS, toMS, days, StatsGranularityDay)
+}
+
+// ListStatsYears returns the calendar years that have completed requests.
+func (s *Store) ListStatsYears(ctx context.Context) ([]int, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT CAST(substr(usage_day, 1, 4) AS INTEGER) AS year
+		FROM requests WHERE status <> 'pending' AND length(usage_day) = 10 ORDER BY year DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	years := make([]int, 0)
+	for rows.Next() {
+		var year int
+		if err := rows.Scan(&year); err != nil {
+			return nil, err
+		}
+		if year >= 1970 {
+			years = append(years, year)
+		}
+	}
+	return years, rows.Err()
 }
 
 func replaceRequestAlias(where, alias string) string {

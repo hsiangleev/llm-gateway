@@ -145,11 +145,19 @@ export interface StatByEndpoint extends StatValues {
 export interface StatsResult {
   from_ms: number;
   to_ms: number;
+  granularity: "hour" | "day" | "month";
+  year?: number;
   totals: StatValues;
   series: StatSeries[];
   by_key: StatByKey[];
   by_model: StatByModel[];
   by_endpoint: StatByEndpoint[];
+}
+
+export interface CalendarStatsResult {
+  year: number;
+  available_years: number[];
+  series: StatSeries[];
 }
 
 export interface TrustedDevice {

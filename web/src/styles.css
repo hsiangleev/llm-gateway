@@ -1689,6 +1689,313 @@ code,
   font-size: 13px;
 }
 
+/* Dashboard trends */
+.trend-panel .panel-head {
+  align-items: flex-start;
+}
+
+.trend-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 18px 0;
+}
+
+.trend-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.trend-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  border: 1px solid #e2e8f0;
+  border-radius: 999px;
+  color: #94a3b8;
+  background: #fff;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 0.16s ease, background 0.16s ease, border-color 0.16s ease;
+}
+
+.trend-legend-item i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  opacity: 0.3;
+  transition: opacity 0.16s ease;
+}
+
+.trend-legend-item:hover {
+  border-color: #cbd5e1;
+  color: #475569;
+}
+
+.trend-legend-item.active {
+  border-color: #cbd5e1;
+  color: #334155;
+  background: #f8fafc;
+}
+
+.trend-legend-item.active i {
+  opacity: 1;
+}
+
+.trend-show-all {
+  padding: 4px 2px;
+  border: 0;
+  color: var(--brand);
+  background: transparent;
+  font-size: 11.5px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.trend-show-all:hover {
+  text-decoration: underline;
+}
+
+.trend-chart {
+  position: relative;
+  padding: 4px 10px 8px;
+}
+
+.trend-chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.trend-grid-line {
+  stroke: #eef2f7;
+  stroke-width: 1;
+  stroke-dasharray: 3 5;
+}
+
+.trend-line {
+  pointer-events: none;
+}
+
+.trend-dot {
+  pointer-events: none;
+}
+
+.trend-guide {
+  stroke: #94a3b8;
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+  pointer-events: none;
+}
+
+.trend-hit {
+  fill: transparent;
+  pointer-events: all;
+  cursor: crosshair;
+}
+
+.trend-tooltip {
+  position: absolute;
+  top: 10px;
+  z-index: 5;
+  min-width: 180px;
+  padding: 10px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.97);
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.15);
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.trend-tooltip-title {
+  margin-bottom: 6px;
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.trend-tooltip-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 3px 0;
+  color: #475569;
+  font-size: 11.5px;
+}
+
+.trend-tooltip-row span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.trend-tooltip-row i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.trend-tooltip-row strong {
+  color: #1e293b;
+  font-variant-numeric: tabular-nums;
+}
+
+.trend-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #94a3b8;
+  font-size: 12.5px;
+  pointer-events: none;
+}
+
+/* Dashboard yearly activity */
+.year-activity-panel .panel-head {
+  align-items: flex-start;
+}
+
+.year-activity-controls {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.year-activity-select {
+  width: 108px;
+  height: 34px;
+  padding: 0 30px 0 10px;
+  font-size: 12px;
+}
+
+.year-activity-metric {
+  padding: 2px;
+}
+
+.year-activity-metric button {
+  height: 27px;
+  padding: 0 10px;
+  font-size: 11px;
+}
+
+.year-activity-summary {
+  padding: 11px 21px 7px;
+  color: #7f8da1;
+  font-size: 11.5px;
+}
+
+.year-activity-summary strong {
+  color: #334155;
+  font-weight: 650;
+}
+
+.year-activity-error {
+  margin: 0 21px 17px;
+}
+
+.heatmap-scroll {
+  padding: 2px 21px 6px;
+  overflow-x: auto;
+}
+
+.heatmap-content {
+  min-width: max-content;
+  margin: 0 auto;
+}
+
+.heatmap-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.heatmap-weekdays {
+  display: grid;
+  flex: 0 0 26px;
+  grid-template-rows: repeat(7, 12px);
+  row-gap: 3px;
+  margin-top: 20px;
+  color: #94a3b8;
+  font-size: 9px;
+  line-height: 12px;
+  text-align: right;
+}
+
+.heatmap-column {
+  flex: 0 0 auto;
+}
+
+.heatmap-months {
+  display: grid;
+  height: 18px;
+  column-gap: 3px;
+  color: #8b97a9;
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.heatmap-months span {
+  grid-row: 1;
+  white-space: nowrap;
+}
+
+.heatmap-grid {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(7, 12px);
+  column-gap: 3px;
+  row-gap: 3px;
+}
+
+.heatmap-cell {
+  display: block;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  background: #eef2f7;
+}
+
+.heat-level-0 { background: #eef2f7; }
+.heat-level-1 { background: #c6f6d5; }
+.heat-level-2 { background: #86efac; }
+.heat-level-3 { background: #22c55e; }
+.heat-level-4 { background: #15803d; }
+
+.heatmap-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 9px 21px 15px;
+  color: #8a97aa;
+  font-size: 10.8px;
+}
+
+.heatmap-scale {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.heatmap-scale .heatmap-cell {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+
 /* Keys / channels / routes */
 .key-cell {
   display: flex;
@@ -3021,6 +3328,14 @@ code,
   .filter-summary { display: none; }
   .chart-legend { justify-content: flex-start; }
   .chart-card .panel-head { flex-direction: column; gap: 7px; }
+  .trend-toolbar { padding: 12px 14px 0; }
+  .trend-chart { padding-left: 0; padding-right: 0; }
+  .year-activity-panel .panel-head { flex-direction: column; align-items: stretch; gap: 12px; }
+  .year-activity-controls { justify-content: flex-start; }
+  .year-activity-summary { padding-left: 16px; padding-right: 16px; }
+  .year-activity-error { margin-left: 16px; margin-right: 16px; }
+  .heatmap-scroll { padding-left: 16px; padding-right: 16px; }
+  .heatmap-footer { padding-left: 16px; padding-right: 16px; }
   .device-card { flex-wrap: wrap; }
   .device-expiry { flex-basis: 100%; text-align: left; padding-left: 51px; }
   .passkey-panel .panel-head { flex-direction: column; align-items: stretch; gap: 12px; }

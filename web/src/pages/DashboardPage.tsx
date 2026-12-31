@@ -1,7 +1,6 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import {
   Activity,
-  BarChart3,
   Database,
   Image,
   MessageSquare,
@@ -11,21 +10,15 @@ import {
 } from "lucide-react";
 import {
   api,
+  type CalendarStatsResult,
   type StatByKey,
   type StatByModel,
-  type StatSeries,
   type StatsResult,
 } from "../api";
-import {
-  cacheHitRate,
-  errorMessage,
-  formatCompact,
-  formatDayLabel,
-  formatNumber,
-  formatTokenCount,
-  successRate,
-} from "../utils";
+import { cacheHitRate, errorMessage, formatNumber, formatTokenCount, successRate } from "../utils";
 import { CopyButton, EmptyState, PageHeader, Spinner } from "../components/ui";
+import { UsageTrendChart } from "../components/UsageTrendChart";
+import { YearActivityPanel } from "../components/YearActivityPanel";
 import { useAuth } from "../auth";
 
 const ranges = [
@@ -33,43 +26,51 @@ const ranges = [
   { value: 7, label: "近 7 天" },
   { value: 30, label: "近 30 天" },
   { value: 90, label: "近 90 天" },
-  { value: 365, label: "近一年" },
+  { value: 365, label: "按年" },
 ];
 
-function loadingSeries(days: number): StatSeries[] {
-  const result: StatSeries[] = [];
-  for (let i = days - 1; i >= 0; i -= 1) {
-    const date = new Date();
-    date.setDate(date.getDate() - i);
-    result.push({
-      day: `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`,
-      requests: 0,
-      success: 0,
-      failed: 0,
-      prompt_tokens: 0,
-      completion_tokens: 0,
-      total_tokens: 0,
-      cached_tokens: 0,
-      images: 0,
-    });
-  }
-  return result;
+function emptyTotals() {
+  return {
+    requests: 0,
+    success: 0,
+    failed: 0,
+    prompt_tokens: 0,
+    completion_tokens: 0,
+    total_tokens: 0,
+    cached_tokens: 0,
+    images: 0,
+  };
+}
+
+function trendSubtitle(days: number, granularity: string, year: number): string {
+  if (granularity === "hour") return "今日按小时 · 各指标独立缩放";
+  if (granularity === "month") return `${year} 年按月 · 各指标独立缩放`;
+  return `近 ${days} 天按天 · 各指标独立缩放`;
 }
 
 export function DashboardPage() {
   const { state: authState } = useAuth();
+  const currentYear = new Date().getFullYear();
   const [days, setDays] = useState(1);
+  const [selectedYear, setSelectedYear] = useState(currentYear);
+  const [availableYears, setAvailableYears] = useState<number[]>([currentYear]);
   const [stats, setStats] = useState<StatsResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
+  const [calendar, setCalendar] = useState<CalendarStatsResult | null>(null);
+  const [calendarLoading, setCalendarLoading] = useState(true);
+  const [calendarError, setCalendarError] = useState("");
+  const [calendarReloadKey, setCalendarReloadKey] = useState(0);
 
   const load = async (selectedDays: number, silent = false) => {
     if (silent) setRefreshing(true);
     else setLoading(true);
     setError("");
     try {
-      const data = await api.get<StatsResult>(`/api/stats?days=${selectedDays}`);
+      const query = new URLSearchParams({ days: String(selectedDays) });
+      if (selectedDays === 365) query.set("year", String(selectedYear));
+      const data = await api.get<StatsResult>(`/api/stats?${query.toString()}`);
       setStats(data);
     } catch (err) {
       setError(errorMessage(err));
@@ -81,19 +82,39 @@ export function DashboardPage() {
 
   useEffect(() => {
     void load(days);
-  }, [days]);
+  }, [days, days === 365 ? selectedYear : 0]);
 
-  const series = stats?.series ?? loadingSeries(days);
-  const totals = stats?.totals ?? {
-    requests: 0,
-    success: 0,
-    failed: 0,
-    prompt_tokens: 0,
-    completion_tokens: 0,
-    total_tokens: 0,
-    cached_tokens: 0,
-    images: 0,
-  };
+  useEffect(() => {
+    let active = true;
+    setCalendarLoading(true);
+    setCalendarError("");
+    api
+      .get<CalendarStatsResult>(`/api/stats/calendar?year=${selectedYear}`)
+      .then((data) => {
+        if (!active) return;
+        setCalendar(data);
+        setAvailableYears(
+          Array.from(new Set([...(data.available_years ?? []), data.year, new Date().getFullYear()])).sort(
+            (a, b) => b - a,
+          ),
+        );
+      })
+      .catch((err) => {
+        if (!active) return;
+        setCalendar(null);
+        setCalendarError(errorMessage(err));
+      })
+      .finally(() => {
+        if (active) setCalendarLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedYear, calendarReloadKey]);
+
+  const series = stats?.series ?? [];
+  const granularity = stats?.granularity ?? (days === 1 ? "hour" : days === 365 ? "month" : "day");
+  const totals = stats?.totals ?? emptyTotals();
   const baseURL = `${window.location.origin}/v1`;
   const internalBaseURL = authState?.internal_api_base_url?.trim();
 
@@ -120,7 +141,10 @@ export function DashboardPage() {
             <button
               type="button"
               className="btn btn-secondary btn-icon"
-              onClick={() => void load(days, true)}
+              onClick={() => {
+                void load(days, true);
+                setCalendarReloadKey((value) => value + 1);
+              }}
               disabled={loading || refreshing}
               title="刷新统计"
               aria-label="刷新统计"
@@ -151,7 +175,11 @@ export function DashboardPage() {
                 <div className="quick-label">{internalBaseURL ? "当前访问入口" : "OpenAI 兼容入口"}</div>
                 <code>{baseURL}</code>
               </div>
-              <CopyButton text={baseURL} label={internalBaseURL ? "复制当前地址" : "复制地址"} className="btn btn-secondary btn-sm" />
+              <CopyButton
+                text={baseURL}
+                label={internalBaseURL ? "复制当前地址" : "复制地址"}
+                className="btn btn-secondary btn-sm"
+              />
             </div>
             {internalBaseURL && (
               <div className="quick-address-row">
@@ -215,35 +243,28 @@ export function DashboardPage() {
             </div>
           </section>
 
-          <section className="charts-grid" aria-label="趋势">
-            <ChartCard
-              title="请求趋势"
-              subtitle="每日成功与失败请求"
-              icon={<BarChart3 size={18} />}
-              legend={
-                <>
-                  <span><i className="dot success" />成功</span>
-                  <span><i className="dot failed" />失败</span>
-                </>
-              }
-            >
-              <RequestsChart series={series} />
-            </ChartCard>
-            <ChartCard
-              title="Token 用量"
-              subtitle="输入与输出合计"
-              icon={<TrendingUp size={18} />}
-              legend={
-                <>
-                  <span><i className="dot token" />总 Token</span>
-                  <span title={`${formatNumber(totals.prompt_tokens)} tokens`}>输入 {formatTokenCount(totals.prompt_tokens)}</span>
-                  <span title={`${formatNumber(totals.completion_tokens)} tokens`}>输出 {formatTokenCount(totals.completion_tokens)}</span>
-                </>
-              }
-            >
-              <TokensChart series={series} />
-            </ChartCard>
+          <section className="panel trend-panel">
+            <div className="panel-head">
+              <div className="panel-title-wrap">
+                <span className="panel-icon"><TrendingUp size={18} /></span>
+                <div>
+                  <div className="panel-title">用量趋势</div>
+                  <div className="panel-subtitle">{trendSubtitle(days, granularity, selectedYear)}</div>
+                </div>
+              </div>
+            </div>
+            <UsageTrendChart series={series} granularity={granularity} />
           </section>
+
+          <YearActivityPanel
+            year={selectedYear}
+            availableYears={availableYears}
+            data={calendar}
+            loading={calendarLoading}
+            error={calendarError}
+            onYearChange={setSelectedYear}
+            onRetry={() => setCalendarReloadKey((value) => value + 1)}
+          />
 
           <section className="dashboard-lower">
             <BreakdownTable title="按 API Key" subtitle="哪个 Key 用得多" rows={(stats?.by_key ?? []).slice(0, 8)} total={stats?.by_key.length ?? 0} />
@@ -262,151 +283,6 @@ export function DashboardPage() {
         </>
       )}
     </div>
-  );
-}
-
-function ChartCard({
-  title,
-  subtitle,
-  icon,
-  legend,
-  children,
-}: {
-  title: string;
-  subtitle: string;
-  icon: ReactNode;
-  legend: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <div className="panel chart-card">
-      <div className="panel-head">
-        <div className="panel-title-wrap">
-          <span className="panel-icon">{icon}</span>
-          <div>
-            <div className="panel-title">{title}</div>
-            <div className="panel-subtitle">{subtitle}</div>
-          </div>
-        </div>
-        <div className="chart-legend">{legend}</div>
-      </div>
-      <div className="chart-wrap">{children}</div>
-    </div>
-  );
-}
-
-const CHART_WIDTH = 640;
-const CHART_HEIGHT = 236;
-const PAD_LEFT = 48;
-const PAD_RIGHT = 12;
-const PAD_TOP = 12;
-const PAD_BOTTOM = 34;
-
-function axisValues(maxValue: number, count = 4): number[] {
-  const max = Math.max(1, maxValue);
-  return Array.from({ length: count }, (_, index) => Math.round((max / (count - 1)) * index));
-}
-
-function ChartFrame({
-  series,
-  max,
-  formatAxis = formatCompact,
-  children,
-}: {
-  series: StatSeries[];
-  max: number;
-  formatAxis?: (value: number) => string;
-  children: ReactNode;
-}) {
-  const plotW = CHART_WIDTH - PAD_LEFT - PAD_RIGHT;
-  const plotH = CHART_HEIGHT - PAD_TOP - PAD_BOTTOM;
-  const ticks = axisValues(max).reverse();
-  const labelEvery = Math.max(1, Math.ceil(series.length / 7));
-  return (
-    <svg viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`} role="img" aria-label="每日趋势图">
-      <defs>
-        <linearGradient id="successBar" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#4f46e5" />
-          <stop offset="100%" stopColor="#818cf8" />
-        </linearGradient>
-        <linearGradient id="tokenBar" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#0ea5e9" />
-          <stop offset="100%" stopColor="#67e8f9" />
-        </linearGradient>
-      </defs>
-      {ticks.map((value) => {
-        const y = PAD_TOP + plotH - (value / Math.max(1, max)) * plotH;
-        return (
-          <g key={value}>
-            <line x1={PAD_LEFT} x2={CHART_WIDTH - PAD_RIGHT} y1={y} y2={y} className="chart-grid" />
-            <text x={PAD_LEFT - 9} y={y + 4} textAnchor="end" className="chart-axis-text">
-              {formatAxis(value)}
-            </text>
-          </g>
-        );
-      })}
-      {children}
-      {series.map((item, index) => {
-        if (index % labelEvery !== 0 && index !== series.length - 1) return null;
-        const step = plotW / Math.max(1, series.length);
-        const x = PAD_LEFT + step * index + step / 2;
-        return (
-          <text key={item.day} x={x} y={CHART_HEIGHT - 9} textAnchor="middle" className="chart-axis-text">
-            {formatDayLabel(item.day)}
-          </text>
-        );
-      })}
-    </svg>
-  );
-}
-
-function RequestsChart({ series }: { series: StatSeries[] }) {
-  const max = useMemo(() => Math.max(1, ...series.map((item) => item.requests)), [series]);
-  const plotW = CHART_WIDTH - PAD_LEFT - PAD_RIGHT;
-  const plotH = CHART_HEIGHT - PAD_TOP - PAD_BOTTOM;
-  const step = plotW / Math.max(1, series.length);
-  const barWidth = Math.max(2, Math.min(22, step * 0.56));
-  return (
-    <ChartFrame series={series} max={max}>
-      {series.map((item, index) => {
-        const x = PAD_LEFT + step * index + (step - barWidth) / 2;
-        const successH = (item.success / max) * plotH;
-        const failedH = (item.failed / max) * plotH;
-        const successY = PAD_TOP + plotH - successH;
-        const failedY = successY - failedH;
-        return (
-          <g key={item.day}>
-            <title>{`${item.day}：成功 ${item.success}，失败 ${item.failed}，共 ${item.requests} 次`}</title>
-            <rect x={x} y={successY} width={barWidth} height={Math.max(0, successH)} rx={Math.min(4, barWidth / 2)} fill="url(#successBar)" />
-            {item.failed > 0 && (
-              <rect x={x} y={failedY} width={barWidth} height={Math.max(1, failedH)} rx={Math.min(4, barWidth / 2)} fill="#f87171" />
-            )}
-          </g>
-        );
-      })}
-    </ChartFrame>
-  );
-}
-
-function TokensChart({ series }: { series: StatSeries[] }) {
-  const max = useMemo(() => Math.max(1, ...series.map((item) => item.total_tokens)), [series]);
-  const plotW = CHART_WIDTH - PAD_LEFT - PAD_RIGHT;
-  const plotH = CHART_HEIGHT - PAD_TOP - PAD_BOTTOM;
-  const step = plotW / Math.max(1, series.length);
-  const barWidth = Math.max(2, Math.min(22, step * 0.56));
-  return (
-    <ChartFrame series={series} max={max} formatAxis={formatTokenCount}>
-      {series.map((item, index) => {
-        const x = PAD_LEFT + step * index + (step - barWidth) / 2;
-        const height = (item.total_tokens / max) * plotH;
-        return (
-          <g key={item.day}>
-            <title>{`${item.day}：${formatNumber(item.total_tokens)} tokens（输入 ${formatNumber(item.prompt_tokens)}，输出 ${formatNumber(item.completion_tokens)}）`}</title>
-            <rect x={x} y={PAD_TOP + plotH - height} width={barWidth} height={Math.max(1, height)} rx={Math.min(4, barWidth / 2)} fill="url(#tokenBar)" />
-          </g>
-        );
-      })}
-    </ChartFrame>
   );
 }
 

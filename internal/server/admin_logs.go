@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -128,15 +129,113 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request, _ *store.Se
 	loc := s.cfg.Timezone
 	now := time.Now().In(loc)
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
-	from := today.AddDate(0, 0, -(days - 1))
-	dayList := make([]string, 0, days)
-	for i := 0; i < days; i++ {
-		dayList = append(dayList, from.AddDate(0, 0, i).Format("2006-01-02"))
+	var from, to time.Time
+	granularity := store.StatsGranularityDay
+	year := 0
+	var keys []string
+	switch days {
+	case 1:
+		granularity = store.StatsGranularityHour
+		from, to = today, now
+		keys = make([]string, 0, 24)
+		for hour := 0; hour < 24; hour++ {
+			keys = append(keys, time.Date(now.Year(), now.Month(), now.Day(), hour, 0, 0, 0, loc).Format("2006-01-02T15:00"))
+		}
+	case 365:
+		granularity = store.StatsGranularityMonth
+		var ok bool
+		year, ok = parseStatsYear(r, now.Year(), now.Year())
+		if !ok {
+			writeError(w, http.StatusBadRequest, "invalid_year", "统计年份无效")
+			return
+		}
+		from = time.Date(year, time.January, 1, 0, 0, 0, 0, loc)
+		to = time.Date(year+1, time.January, 1, 0, 0, 0, 0, loc).Add(-time.Millisecond)
+		if year == now.Year() {
+			to = now
+		}
+		keys = make([]string, 0, 12)
+		for month := time.January; month <= time.December; month++ {
+			keys = append(keys, time.Date(year, month, 1, 0, 0, 0, 0, loc).Format("2006-01"))
+		}
+	default:
+		from = today.AddDate(0, 0, -(days - 1))
+		to = now
+		keys = make([]string, 0, days)
+		for i := 0; i < days; i++ {
+			keys = append(keys, from.AddDate(0, 0, i).Format("2006-01-02"))
+		}
 	}
-	stats, err := s.store.GetStats(r.Context(), from.UnixMilli(), now.UnixMilli(), dayList)
+	stats, err := s.store.GetStatsSeries(r.Context(), from.UnixMilli(), to.UnixMilli(), keys, granularity)
 	if err != nil {
 		writeServerError(w, err)
 		return
 	}
+	stats.Year = year
 	writeJSON(w, http.StatusOK, stats)
+}
+
+func parseStatsYear(r *http.Request, fallback, maxYear int) (int, bool) {
+	raw := strings.TrimSpace(r.URL.Query().Get("year"))
+	if raw == "" {
+		return fallback, true
+	}
+	year, err := strconv.Atoi(raw)
+	if err != nil || year < 1970 || year > maxYear {
+		return 0, false
+	}
+	return year, true
+}
+
+type calendarStatsResponse struct {
+	Year           int                `json:"year"`
+	AvailableYears []int              `json:"available_years"`
+	Series         []store.StatSeries `json:"series"`
+}
+
+func (s *Server) handleStatsCalendar(w http.ResponseWriter, r *http.Request, _ *store.Session) {
+	loc := s.cfg.Timezone
+	now := time.Now().In(loc)
+	year, ok := parseStatsYear(r, now.Year(), now.Year())
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid_year", "统计年份无效")
+		return
+	}
+	from := time.Date(year, time.January, 1, 0, 0, 0, 0, loc)
+	to := time.Date(year+1, time.January, 1, 0, 0, 0, 0, loc).Add(-time.Millisecond)
+	if year == now.Year() {
+		to = now
+	}
+	days := make([]string, 0, 366)
+	for day := from; day.Year() == year; day = day.AddDate(0, 0, 1) {
+		days = append(days, day.Format("2006-01-02"))
+	}
+	series, err := s.store.GetCalendarSeries(r.Context(), from.UnixMilli(), to.UnixMilli(), days)
+	if err != nil {
+		writeServerError(w, err)
+		return
+	}
+	years, err := s.store.ListStatsYears(r.Context())
+	if err != nil {
+		writeServerError(w, err)
+		return
+	}
+	hasYear := false
+	hasCurrent := false
+	for _, value := range years {
+		if value == year {
+			hasYear = true
+		}
+		if value == now.Year() {
+			hasCurrent = true
+		}
+	}
+	if !hasYear {
+		years = append(years, year)
+	}
+	if !hasCurrent {
+		years = append(years, now.Year())
+	}
+	sort.Sort(sort.Reverse(sort.IntSlice(years)))
+	writeJSON(w, http.StatusOK, calendarStatsResponse{Year: year, AvailableYears: years, Series: series})
 }
