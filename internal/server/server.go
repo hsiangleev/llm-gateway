@@ -38,6 +38,11 @@ type Server struct {
 	pwdLimit  *failureLimiter
 	totpLimit *failureLimiter
 	webauthn  *webauthn.WebAuthn
+
+	// allowPrivateImageHosts is only set in tests so the image proxy can reach
+	// httptest servers on loopback addresses.
+	allowPrivateImageHosts bool
+	playgroundImage        *http.Client
 }
 
 func New(cfg config.Config, st *store.Store, cipher *secure.Cipher) (*Server, error) {
@@ -89,6 +94,7 @@ func New(cfg config.Config, st *store.Store, cipher *secure.Cipher) (*Server, er
 		}
 		srv.webauthn = manager
 	}
+	srv.playgroundImage = srv.newPlaygroundImageClient()
 	return srv, nil
 }
 
@@ -144,6 +150,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/logs/{id}", s.active(s.handleLogDetail))
 	mux.Handle("GET /api/stats", s.active(s.handleStats))
 	mux.Handle("GET /api/stats/calendar", s.active(s.handleStatsCalendar))
+	mux.Handle("GET /api/playground/image", s.active(s.handlePlaygroundImage))
 
 	mux.HandleFunc("/", s.handleStatic)
 

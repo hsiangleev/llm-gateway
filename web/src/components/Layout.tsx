@@ -4,6 +4,7 @@ import {
   Hexagon,
   KeyRound,
   LayoutDashboard,
+  MessageSquareText,
   ScrollText,
   Server,
   Settings,
@@ -15,6 +16,7 @@ import { formatDateTime } from "../utils";
 
 const navigation = [
   { to: "/", label: "总览", icon: LayoutDashboard, end: true },
+  { to: "/playground", label: "对话测试", icon: MessageSquareText },
   { to: "/requests", label: "请求记录", icon: ScrollText },
   { to: "/keys", label: "API Key", icon: KeyRound },
   { to: "/channels", label: "上游", icon: Server },
@@ -23,6 +25,7 @@ const navigation = [
 ];
 
 const pageTitles: Array<[string, string]> = [
+  ["/playground", "对话测试"],
   ["/requests", "请求记录"],
   ["/keys", "API Key"],
   ["/channels", "上游"],
