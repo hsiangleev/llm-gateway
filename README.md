@@ -29,6 +29,7 @@
 管理后台：
 
 - API Key：创建、启用/禁用、编辑名称、删除，随时查看并复制完整 Key。
+- 总览快捷入口：显示当前访问的 API 地址；配置内网 API 地址后可分别显示并复制，方便局域网直接调用 `/v1`。
 - 上游：名称、Base URL、API Key、启用状态、流式用量开关。
 - 模型路由：一个对外模型名可以按接口类型绑定多个上游，按优先级配置。
 - 请求记录：按 Key、模型、接口、状态、时间筛选；查看每次上游尝试。
@@ -422,6 +423,7 @@ Go 程序读取环境变量；Docker Compose 通过 `.env` 和 `env_file` 注入
 | `TOTP_ISSUER` | `LLM Gateway` | 身份验证器中显示的签发者名称 |
 | `WEBAUTHN_ORIGIN` | 未设置（禁用） | 可选通行密钥的固定管理后台 Origin。必须与 `WEBAUTHN_RP_ID` 同时设置；生产仅允许 HTTPS |
 | `WEBAUTHN_RP_ID` | 未设置（禁用） | 通行密钥 RP ID，必须等于 `WEBAUTHN_ORIGIN` 的主机名 |
+| `INTERNAL_API_BASE_URL` | 未设置（不显示） | 可选内网 API 地址，例如 `http://192.168.1.100:19353/v1`。只对已登录管理员显示在总览并支持复制；未写路径时会自动补 `/v1` |
 | `COOKIE_SECURE` | `true` | 管理后台 Cookie 是否带 `Secure`；本地 HTTP 调试设为 `false` |
 | `TZ` | `Asia/Shanghai` | 日志统计的本地时区 |
 | `MAX_REQUEST_BODY_MB` | `64` | `/v1` 请求最大解压后大小，含图片编辑 multipart |

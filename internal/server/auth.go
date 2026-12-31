@@ -38,6 +38,7 @@ type authState struct {
 	TOTPEnabled            bool   `json:"totp_enabled"`
 	PasskeyEnabled         bool   `json:"passkey_enabled"`
 	PasskeyLoginAvailable  bool   `json:"passkey_login_available"`
+	InternalAPIBaseURL     string `json:"internal_api_base_url,omitempty"`
 	SessionExpiresAt       *int64 `json:"session_expires_at,omitempty"`
 	TrustExpiresAt         *int64 `json:"trust_expires_at,omitempty"`
 	RecoveryCodesRemaining int    `json:"recovery_codes_remaining"`
@@ -137,6 +138,7 @@ func (s *Server) buildAuthState(ctx context.Context, sess *store.Session, trust 
 	if sess != nil {
 		if sess.Stage == store.StageActive {
 			st.Authenticated = true
+			st.InternalAPIBaseURL = s.cfg.InternalAPIBaseURL
 		}
 		st.Stage = sess.Stage
 		expires := sess.ExpiresAt

@@ -26,6 +26,7 @@ import {
   successRate,
 } from "../utils";
 import { CopyButton, EmptyState, PageHeader, Spinner } from "../components/ui";
+import { useAuth } from "../auth";
 
 const ranges = [
   { value: 1, label: "今日" },
@@ -56,6 +57,7 @@ function loadingSeries(days: number): StatSeries[] {
 }
 
 export function DashboardPage() {
+  const { state: authState } = useAuth();
   const [days, setDays] = useState(1);
   const [stats, setStats] = useState<StatsResult | null>(null);
   const [loading, setLoading] = useState(true);
@@ -93,6 +95,7 @@ export function DashboardPage() {
     images: 0,
   };
   const baseURL = `${window.location.origin}/v1`;
+  const internalBaseURL = authState?.internal_api_base_url?.trim();
 
   return (
     <div className="page">
@@ -142,11 +145,24 @@ export function DashboardPage() {
           <div className="quick-icon">
             <Activity size={19} />
           </div>
-          <div>
-            <div className="quick-label">OpenAI 兼容入口</div>
-            <code>{baseURL}</code>
+          <div className="quick-addresses">
+            <div className="quick-address-row">
+              <div className="quick-address-copy">
+                <div className="quick-label">{internalBaseURL ? "当前访问入口" : "OpenAI 兼容入口"}</div>
+                <code>{baseURL}</code>
+              </div>
+              <CopyButton text={baseURL} label={internalBaseURL ? "复制当前地址" : "复制地址"} className="btn btn-secondary btn-sm" />
+            </div>
+            {internalBaseURL && (
+              <div className="quick-address-row">
+                <div className="quick-address-copy">
+                  <div className="quick-label">内网 API 入口</div>
+                  <code>{internalBaseURL}</code>
+                </div>
+                <CopyButton text={internalBaseURL} label="复制内网地址" className="btn btn-secondary btn-sm" />
+              </div>
+            )}
           </div>
-          <CopyButton text={baseURL} label="复制地址" className="btn btn-secondary btn-sm" />
         </div>
         <div className="quick-endpoints">
           <span><b>POST</b> /chat/completions</span>

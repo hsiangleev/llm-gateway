@@ -6,6 +6,7 @@ export interface AuthState {
   totp_enabled: boolean;
   passkey_enabled: boolean;
   passkey_login_available: boolean;
+  internal_api_base_url?: string;
   session_expires_at?: number;
   trust_expires_at?: number;
   recovery_codes_remaining: number;

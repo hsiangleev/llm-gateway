@@ -1345,8 +1345,35 @@ code,
 
 .quick-start-main {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
+  flex: 1 1 440px;
   gap: 11px;
+  min-width: 0;
+}
+
+.quick-addresses {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.quick-address-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+}
+
+.quick-address-row + .quick-address-row {
+  padding-top: 10px;
+  border-top: 1px dashed #e5ebf3;
+}
+
+.quick-address-copy {
+  flex: 1 1 230px;
   min-width: 0;
 }
 

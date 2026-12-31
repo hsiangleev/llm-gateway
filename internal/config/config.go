@@ -23,6 +23,7 @@ type Config struct {
 	TOTPIssuer                string
 	WebAuthnOrigin            string
 	WebAuthnRPID              string
+	InternalAPIBaseURL        string
 	CookieSecure              bool
 	Timezone                  *time.Location
 	MaxRequestBodyBytes       int64
@@ -100,7 +101,47 @@ func Load() (Config, error) {
 		c.WebAuthnOrigin = normalizedOrigin
 		c.WebAuthnRPID = normalizedRPID
 	}
+	if v := strings.TrimSpace(os.Getenv("INTERNAL_API_BASE_URL")); v != "" {
+		normalized, err := normalizeInternalAPIBaseURL(v)
+		if err != nil {
+			return c, err
+		}
+		c.InternalAPIBaseURL = normalized
+	}
 	return c, nil
+}
+
+// normalizeInternalAPIBaseURL prepares the optional LAN API address shown in
+// the authenticated dashboard. It is a display value and does not change the
+// addresses the gateway listens on.
+func normalizeInternalAPIBaseURL(value string) (string, error) {
+	u, err := url.Parse(value)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return "", fmt.Errorf("INTERNAL_API_BASE_URL must be an absolute http(s) URL")
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "", fmt.Errorf("INTERNAL_API_BASE_URL must use http or https")
+	}
+	if u.User != nil {
+		return "", fmt.Errorf("INTERNAL_API_BASE_URL must not contain userinfo")
+	}
+	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" {
+		return "", fmt.Errorf("INTERNAL_API_BASE_URL must not contain a query or fragment")
+	}
+	u.Scheme = scheme
+	if u.Path == "" || u.Path == "/" {
+		u.Path = "/v1"
+		u.RawPath = ""
+	} else {
+		u.Path = strings.TrimRight(u.Path, "/")
+		u.RawPath = strings.TrimRight(u.RawPath, "/")
+	}
+	normalized := u.String()
+	if len(normalized) > 2048 {
+		return "", fmt.Errorf("INTERNAL_API_BASE_URL is too long")
+	}
+	return normalized, nil
 }
 
 // normalizeWebAuthn validates the fixed administration origin and the RP ID.

@@ -65,6 +65,7 @@ func TestLoadWebAuthnConfig(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("WEBAUTHN_ORIGIN", tc.origin)
 			t.Setenv("WEBAUTHN_RP_ID", tc.rpID)
+			t.Setenv("INTERNAL_API_BASE_URL", "")
 			t.Setenv("DATA_DIR", t.TempDir())
 			t.Setenv("TZ", "Asia/Shanghai")
 			cfg, err := Load()
@@ -80,6 +81,47 @@ func TestLoadWebAuthnConfig(t *testing.T) {
 			if cfg.WebAuthnOrigin != tc.wantOrigin || cfg.WebAuthnRPID != tc.wantRPID {
 				t.Fatalf("WebAuthn config = (%q, %q), want (%q, %q)",
 					cfg.WebAuthnOrigin, cfg.WebAuthnRPID, tc.wantOrigin, tc.wantRPID)
+			}
+		})
+	}
+}
+
+func TestLoadInternalAPIBaseURL(t *testing.T) {
+	cases := []struct {
+		name    string
+		value   string
+		want    string
+		wantErr string
+	}{
+		{name: "disabled"},
+		{name: "lan IP with default v1", value: "http://192.168.31.5:19353", want: "http://192.168.31.5:19353/v1"},
+		{name: "explicit v1 and trailing slash", value: " http://192.168.31.5:19353/v1/ ", want: "http://192.168.31.5:19353/v1"},
+		{name: "custom path", value: "https://internal.example.com/prefix/v1/", want: "https://internal.example.com/prefix/v1"},
+		{name: "relative URL", value: "/v1", wantErr: "absolute"},
+		{name: "unsupported scheme", value: "ftp://192.168.31.5/v1", wantErr: "must use http or https"},
+		{name: "userinfo", value: "http://user:pass@192.168.31.5/v1", wantErr: "userinfo"},
+		{name: "query", value: "http://192.168.31.5/v1?x=1", wantErr: "query or fragment"},
+		{name: "fragment", value: "http://192.168.31.5/v1#x", wantErr: "query or fragment"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("WEBAUTHN_ORIGIN", "")
+			t.Setenv("WEBAUTHN_RP_ID", "")
+			t.Setenv("INTERNAL_API_BASE_URL", tc.value)
+			t.Setenv("DATA_DIR", t.TempDir())
+			t.Setenv("TZ", "Asia/Shanghai")
+			cfg, err := Load()
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("Load() error = %v, want substring %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Load() error = %v", err)
+			}
+			if cfg.InternalAPIBaseURL != tc.want {
+				t.Fatalf("InternalAPIBaseURL = %q, want %q", cfg.InternalAPIBaseURL, tc.want)
 			}
 		})
 	}
