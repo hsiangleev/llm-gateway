@@ -134,6 +134,7 @@ export function DashboardPage() {
   const granularity = stats?.granularity ?? (days === 1 ? "hour" : days === 365 ? "month" : "day");
   const totals = stats?.totals ?? emptyTotals();
   const cache = cacheInputBreakdown(totals);
+  const trendYears = Array.from(new Set([...availableYears, selectedYear])).sort((a, b) => b - a);
   const baseURL = `${window.location.origin}/v1`;
   const internalBaseURL = authState?.internal_api_base_url?.trim();
 
@@ -157,6 +158,18 @@ export function DashboardPage() {
                 </button>
               ))}
             </div>
+            {days === 365 && (
+              <select
+                className="text-input select-input dashboard-year-select"
+                aria-label="选择统计年份"
+                value={selectedYear}
+                onChange={(event) => setSelectedYear(Number(event.target.value))}
+              >
+                {trendYears.map((year) => (
+                  <option key={year} value={year}>{year} 年</option>
+                ))}
+              </select>
+            )}
             <button
               type="button"
               className="btn btn-secondary btn-icon"

@@ -4670,3 +4670,10 @@ code,
   font-size: 11.4px;
   line-height: 1.5;
 }
+
+.dashboard-year-select {
+  width: 104px;
+  height: 34px;
+  padding: 0 30px 0 10px;
+  font-size: 12px;
+}
