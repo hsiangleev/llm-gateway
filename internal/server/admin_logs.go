@@ -188,7 +188,10 @@ func parseStatsYear(r *http.Request, fallback, maxYear int) (int, bool) {
 }
 
 type calendarStatsResponse struct {
+	Range          string             `json:"range"`
 	Year           int                `json:"year"`
+	Start          string             `json:"start"`
+	End            string             `json:"end"`
 	AvailableYears []int              `json:"available_years"`
 	Series         []store.StatSeries `json:"series"`
 }
@@ -196,19 +199,43 @@ type calendarStatsResponse struct {
 func (s *Server) handleStatsCalendar(w http.ResponseWriter, r *http.Request, _ *store.Session) {
 	loc := s.cfg.Timezone
 	now := time.Now().In(loc)
-	year, ok := parseStatsYear(r, now.Year(), now.Year())
-	if !ok {
-		writeError(w, http.StatusBadRequest, "invalid_year", "统计年份无效")
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
+	rangeMode := strings.TrimSpace(r.URL.Query().Get("range"))
+	if rangeMode == "" {
+		rangeMode = "year"
+	}
+	if rangeMode != "year" && rangeMode != "recent" {
+		writeError(w, http.StatusBadRequest, "invalid_range", "统计范围无效")
 		return
 	}
-	from := time.Date(year, time.January, 1, 0, 0, 0, 0, loc)
-	to := time.Date(year+1, time.January, 1, 0, 0, 0, 0, loc).Add(-time.Millisecond)
-	if year == now.Year() {
+	var year int
+	var from, to time.Time
+	if rangeMode == "recent" {
+		year = now.Year()
+		from = today.AddDate(0, 0, -364)
 		to = now
+	} else {
+		var ok bool
+		year, ok = parseStatsYear(r, now.Year(), now.Year())
+		if !ok {
+			writeError(w, http.StatusBadRequest, "invalid_year", "统计年份无效")
+			return
+		}
+		from = time.Date(year, time.January, 1, 0, 0, 0, 0, loc)
+		to = time.Date(year+1, time.January, 1, 0, 0, 0, 0, loc).Add(-time.Millisecond)
+		if year == now.Year() {
+			to = now
+		}
 	}
 	days := make([]string, 0, 366)
-	for day := from; day.Year() == year; day = day.AddDate(0, 0, 1) {
-		days = append(days, day.Format("2006-01-02"))
+	if rangeMode == "recent" {
+		for day := from; !day.After(today); day = day.AddDate(0, 0, 1) {
+			days = append(days, day.Format("2006-01-02"))
+		}
+	} else {
+		for day := from; day.Year() == year; day = day.AddDate(0, 0, 1) {
+			days = append(days, day.Format("2006-01-02"))
+		}
 	}
 	series, err := s.store.GetCalendarSeries(r.Context(), from.UnixMilli(), to.UnixMilli(), days)
 	if err != nil {
@@ -237,5 +264,13 @@ func (s *Server) handleStatsCalendar(w http.ResponseWriter, r *http.Request, _ *
 		years = append(years, now.Year())
 	}
 	sort.Sort(sort.Reverse(sort.IntSlice(years)))
-	writeJSON(w, http.StatusOK, calendarStatsResponse{Year: year, AvailableYears: years, Series: series})
+	startKey, endKey := "", ""
+	if len(days) > 0 {
+		startKey = days[0]
+		endKey = days[len(days)-1]
+	}
+	writeJSON(w, http.StatusOK, calendarStatsResponse{
+		Range: rangeMode, Year: year, Start: startKey, End: endKey,
+		AvailableYears: years, Series: series,
+	})
 }

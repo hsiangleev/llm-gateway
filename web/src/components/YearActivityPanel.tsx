@@ -6,14 +6,15 @@ import { Spinner } from "./ui";
 import { cacheHitRate, formatNumber, formatTokenCount } from "../utils";
 
 type ActivityMetric = "tokens" | "requests";
+export type ActivitySelection = number | "recent";
 
 interface YearActivityPanelProps {
-  year: number;
+  selection: ActivitySelection;
   availableYears: number[];
   data: CalendarStatsResult | null;
   loading: boolean;
   error: string;
-  onYearChange: (year: number) => void;
+  onSelectionChange: (selection: ActivitySelection) => void;
   onRetry: () => void;
 }
 
@@ -24,12 +25,24 @@ interface HeatmapTooltip {
   placement: "above" | "below";
 }
 
+const DAY_MS = 86_400_000;
 const TOOLTIP_WIDTH = 228;
 const TOOLTIP_EDGE = 8;
 
 function activityValue(metric: ActivityMetric, point?: StatSeries): number {
   if (!point) return 0;
   return metric === "tokens" ? point.total_tokens : point.requests;
+}
+
+function parseDayKey(day: string): number | null {
+  const [year, month, date] = day.split("-").map(Number);
+  if (!year || !month || !date) return null;
+  return Date.UTC(year, month - 1, date);
+}
+
+function formatDayKey(utcMs: number): string {
+  const date = new Date(utcMs);
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}-${String(date.getUTCDate()).padStart(2, "0")}`;
 }
 
 function activityDateLabel(day: string): string {
@@ -47,16 +60,18 @@ function heatLevel(value: number, max: number): number {
 }
 
 export function YearActivityPanel({
-  year,
+  selection,
   availableYears,
   data,
   loading,
   error,
-  onYearChange,
+  onSelectionChange,
   onRetry,
 }: YearActivityPanelProps) {
   const [metric, setMetric] = useState<ActivityMetric>("tokens");
   const [tooltip, setTooltip] = useState<HeatmapTooltip | null>(null);
+  const recent = selection === "recent";
+  const selectedYear = typeof selection === "number" ? selection : null;
   const series = data?.series ?? [];
   const seriesMap = useMemo(() => new Map(series.map((point) => [point.day, point])), [series]);
   const maxValue = useMemo(
@@ -73,36 +88,66 @@ export function YearActivityPanel({
   );
 
   const calendar = useMemo(() => {
-    const firstDayUTC = Date.UTC(year, 0, 1);
-    const firstWeekday = (new Date(firstDayUTC).getUTCDay() + 6) % 7;
-    const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
-    const daysInYear = leap ? 366 : 365;
+    const empty = {
+      cells: [] as Array<{ day: string | null; value: number; level: number }>,
+      weeks: 0,
+      months: [] as Array<{ label: string; week: number }>,
+    };
+    const dayKeys: string[] = [];
+    if (recent) {
+      const startMs = data?.start ? parseDayKey(data.start) : null;
+      const endMs = data?.end ? parseDayKey(data.end) : null;
+      if (startMs === null || endMs === null || endMs < startMs) return empty;
+      const count = Math.min(400, Math.round((endMs - startMs) / DAY_MS) + 1);
+      for (let i = 0; i < count; i += 1) dayKeys.push(formatDayKey(startMs + i * DAY_MS));
+    } else if (selectedYear !== null) {
+      const firstDayUTC = Date.UTC(selectedYear, 0, 1);
+      const leap = (selectedYear % 4 === 0 && selectedYear % 100 !== 0) || selectedYear % 400 === 0;
+      const daysInYear = leap ? 366 : 365;
+      for (let i = 0; i < daysInYear; i += 1) dayKeys.push(formatDayKey(firstDayUTC + i * DAY_MS));
+    }
+    const firstMs = dayKeys.length > 0 ? parseDayKey(dayKeys[0]) : null;
+    const lastMs = dayKeys.length > 0 ? parseDayKey(dayKeys[dayKeys.length - 1]) : null;
+    if (firstMs === null || lastMs === null) return empty;
+    const firstWeekday = (new Date(firstMs).getUTCDay() + 6) % 7;
     const cells: Array<{ day: string | null; value: number; level: number }> = [];
     for (let i = 0; i < firstWeekday; i += 1) cells.push({ day: null, value: 0, level: 0 });
-    for (let i = 0; i < daysInYear; i += 1) {
-      const date = new Date(firstDayUTC + i * 86_400_000);
-      const day = `${year}-${String(date.getUTCMonth() + 1).padStart(2, "0")}-${String(date.getUTCDate()).padStart(2, "0")}`;
+    for (const day of dayKeys) {
       const value = activityValue(metric, seriesMap.get(day));
       cells.push({ day, value, level: heatLevel(value, maxValue) });
     }
     while (cells.length % 7 !== 0) cells.push({ day: null, value: 0, level: 0 });
     const weeks = cells.length / 7;
-    const months = Array.from({ length: 12 }, (_, month) => {
-      const dayIndex = Math.round((Date.UTC(year, month, 1) - firstDayUTC) / 86_400_000);
-      return { label: `${month + 1}月`, week: Math.floor((firstWeekday + dayIndex) / 7) };
-    });
+    const months: Array<{ label: string; week: number }> = [];
+    const firstDate = new Date(firstMs);
+    let cursor = Date.UTC(firstDate.getUTCFullYear(), firstDate.getUTCMonth(), 1);
+    let guard = 0;
+    while (cursor <= lastMs && guard < 24) {
+      const monthStart = Math.max(cursor, firstMs);
+      months.push({
+        label: `${new Date(cursor).getUTCMonth() + 1}月`,
+        week: Math.floor((firstWeekday + (monthStart - firstMs) / DAY_MS) / 7),
+      });
+      const date = new Date(cursor);
+      cursor = Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1);
+      guard += 1;
+    }
     return { cells, weeks, months };
-  }, [maxValue, metric, seriesMap, year]);
+  }, [data?.end, data?.start, maxValue, metric, recent, selectedYear, seriesMap]);
 
-  const years = Array.from(new Set([...availableYears, year, new Date().getFullYear()])).sort((a, b) => b - a);
+  const currentYear = new Date().getFullYear();
+  const years = Array.from(
+    new Set([...availableYears, ...(selectedYear !== null ? [selectedYear] : []), currentYear]),
+  ).sort((a, b) => b - a);
   const contentWidth = calendar.weeks * 12 + Math.max(0, calendar.weeks - 1) * 3;
   const totalLabel =
     metric === "tokens" ? `${formatTokenCount(total)} tokens` : `${formatNumber(total)} 次请求`;
+  const periodLabel = recent ? "最近一年" : selectedYear !== null ? `${selectedYear} 年` : "";
   const hoveredPoint = tooltip ? seriesMap.get(tooltip.day) : undefined;
 
   useEffect(() => {
     setTooltip(null);
-  }, [year, data]);
+  }, [selection, data]);
 
   useEffect(() => {
     if (!tooltip) return;
@@ -137,16 +182,19 @@ export function YearActivityPanel({
           <span className="panel-icon"><CalendarDays size={18} /></span>
           <div>
             <div className="panel-title">年度活跃度</div>
-            <div className="panel-subtitle">每格代表一天，颜色表示当日用量；选择年份可查看历史年度</div>
+            <div className="panel-subtitle">每格代表一天，颜色表示当日用量；默认展示最近一年，可切换历史年份</div>
           </div>
         </div>
         <div className="year-activity-controls">
           <select
             className="text-input select-input year-activity-select"
-            aria-label="选择活跃度年份"
-            value={year}
-            onChange={(event) => onYearChange(Number(event.target.value))}
+            aria-label="选择活跃度时间范围"
+            value={recent ? "recent" : String(selection)}
+            onChange={(event) =>
+              onSelectionChange(event.target.value === "recent" ? "recent" : Number(event.target.value))
+            }
           >
+            <option value="recent">最近一年</option>
             {years.map((value) => (
               <option key={value} value={value}>{value} 年</option>
             ))}
@@ -181,7 +229,7 @@ export function YearActivityPanel({
       ) : (
         <>
           <div className="year-activity-summary">
-            全年 <strong>{totalLabel}</strong> · <strong>{formatNumber(activeDays)}</strong> 天有用量
+            {recent ? "最近一年" : "全年"} <strong>{totalLabel}</strong> · <strong>{formatNumber(activeDays)}</strong> 天有用量
           </div>
           <div className="heatmap-scroll">
             <div className="heatmap-content" style={{ width: contentWidth + 34 }}>
@@ -198,7 +246,7 @@ export function YearActivityPanel({
                     style={{ gridTemplateColumns: `repeat(${calendar.weeks}, 12px)` }}
                   >
                     {calendar.months.map((month) => (
-                      <span key={month.label} style={{ gridColumnStart: month.week + 1, gridRow: 1 }}>
+                      <span key={`${month.label}-${month.week}`} style={{ gridColumnStart: month.week + 1, gridRow: 1 }}>
                         {month.label}
                       </span>
                     ))}
@@ -206,7 +254,7 @@ export function YearActivityPanel({
                   <div
                     className="heatmap-grid"
                     role="img"
-                    aria-label={`${year} 年每日 ${metric === "tokens" ? "Token 用量" : "请求数"}`}
+                    aria-label={`${periodLabel}每日 ${metric === "tokens" ? "Token 用量" : "请求数"}`}
                     style={{ gridTemplateColumns: `repeat(${calendar.weeks}, 12px)` }}
                     onPointerLeave={() => setTooltip(null)}
                   >

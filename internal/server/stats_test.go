@@ -127,6 +127,34 @@ func TestStatsPeriodSelection(t *testing.T) {
 			t.Fatalf("calendar year=%s: status=%d body=%s", year, status, data)
 		}
 	}
+	if status, data, _ = f.do(http.MethodGet, "/api/stats/calendar?range=bogus", nil, "", nil); status != http.StatusBadRequest || testErrorCode(t, data) != "invalid_range" {
+		t.Fatalf("calendar range=bogus: status=%d body=%s", status, data)
+	}
+
+	status, data, _ = f.do(http.MethodGet, "/api/stats/calendar?range=recent", nil, "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("recent calendar status %d: %s", status, data)
+	}
+	recentCalendar := decodeBody[calendarStatsResponse](t, data)
+	if recentCalendar.Range != "recent" || len(recentCalendar.Series) != 365 {
+		t.Fatalf("unexpected recent calendar: range=%s points=%d", recentCalendar.Range, len(recentCalendar.Series))
+	}
+	if recentCalendar.Series[0].Day != recentCalendar.Start ||
+		recentCalendar.Series[len(recentCalendar.Series)-1].Day != recentCalendar.End {
+		t.Fatalf("recent calendar bounds mismatch: start=%s end=%s first=%s last=%s",
+			recentCalendar.Start, recentCalendar.End, recentCalendar.Series[0].Day, recentCalendar.Series[len(recentCalendar.Series)-1].Day)
+	}
+	startDay, err := time.Parse("2006-01-02", recentCalendar.Start)
+	if err != nil {
+		t.Fatalf("recent calendar start %q: %v", recentCalendar.Start, err)
+	}
+	endDay, err := time.Parse("2006-01-02", recentCalendar.End)
+	if err != nil {
+		t.Fatalf("recent calendar end %q: %v", recentCalendar.End, err)
+	}
+	if endDay.Sub(startDay) != 364*24*time.Hour {
+		t.Fatalf("recent calendar window is %v, want 364 days", endDay.Sub(startDay))
+	}
 }
 
 func TestStatsGranularityAggregatesData(t *testing.T) {

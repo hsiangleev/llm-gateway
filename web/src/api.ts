@@ -157,7 +157,10 @@ export interface StatsResult {
 }
 
 export interface CalendarStatsResult {
+  range?: string;
   year: number;
+  start?: string;
+  end?: string;
   available_years: number[];
   series: StatSeries[];
 }

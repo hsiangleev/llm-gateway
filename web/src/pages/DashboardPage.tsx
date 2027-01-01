@@ -25,7 +25,7 @@ import {
 } from "../utils";
 import { CopyButton, EmptyState, PageHeader, Spinner } from "../components/ui";
 import { UsageTrendChart } from "../components/UsageTrendChart";
-import { YearActivityPanel } from "../components/YearActivityPanel";
+import { YearActivityPanel, type ActivitySelection } from "../components/YearActivityPanel";
 import { useAuth } from "../auth";
 
 const ranges = [
@@ -61,6 +61,7 @@ export function DashboardPage() {
   const currentYear = new Date().getFullYear();
   const [days, setDays] = useState(1);
   const [selectedYear, setSelectedYear] = useState(currentYear);
+  const [activitySelection, setActivitySelection] = useState<ActivitySelection>("recent");
   const [availableYears, setAvailableYears] = useState<number[]>([currentYear]);
   const [stats, setStats] = useState<StatsResult | null>(null);
   const [loading, setLoading] = useState(true);
@@ -96,8 +97,12 @@ export function DashboardPage() {
     let active = true;
     setCalendarLoading(true);
     setCalendarError("");
+    const path =
+      activitySelection === "recent"
+        ? "/api/stats/calendar?range=recent"
+        : `/api/stats/calendar?year=${activitySelection}`;
     api
-      .get<CalendarStatsResult>(`/api/stats/calendar?year=${selectedYear}`)
+      .get<CalendarStatsResult>(path)
       .then((data) => {
         if (!active) return;
         setCalendar(data);
@@ -118,7 +123,12 @@ export function DashboardPage() {
     return () => {
       active = false;
     };
-  }, [selectedYear, calendarReloadKey]);
+  }, [activitySelection, calendarReloadKey]);
+
+  const handleActivitySelectionChange = (selection: ActivitySelection) => {
+    setActivitySelection(selection);
+    if (typeof selection === "number") setSelectedYear(selection);
+  };
 
   const series = stats?.series ?? [];
   const granularity = stats?.granularity ?? (days === 1 ? "hour" : days === 365 ? "month" : "day");
@@ -272,12 +282,12 @@ export function DashboardPage() {
           </section>
 
           <YearActivityPanel
-            year={selectedYear}
+            selection={activitySelection}
             availableYears={availableYears}
             data={calendar}
             loading={calendarLoading}
             error={calendarError}
-            onYearChange={setSelectedYear}
+            onSelectionChange={handleActivitySelectionChange}
             onRetry={() => setCalendarReloadKey((value) => value + 1)}
           />
 
