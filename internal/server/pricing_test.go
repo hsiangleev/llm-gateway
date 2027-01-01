@@ -131,6 +131,22 @@ func TestPricingTimeRuleAPI(t *testing.T) {
 	if status != http.StatusCreated {
 		t.Fatalf("nightly rule overlapping holiday should be allowed, status %d: %s", status, data)
 	}
+	weekend := map[string]any{
+		"name": "周末全天", "model": "deepseek-chat", "weekdays": 65,
+		"all_day": true, "multiplier": 0.5, "enabled": true,
+	}
+	status, data = createRule(weekend)
+	if status != http.StatusCreated {
+		t.Fatalf("weekend rule overlapping nightly should be allowed, status %d: %s", status, data)
+	}
+	weekendNight := map[string]any{
+		"name": "周末夜间", "model": "deepseek-chat", "weekdays": 65,
+		"start_minute": 30, "end_minute": 510, "multiplier": 0.4, "enabled": true,
+	}
+	status, data = createRule(weekendNight)
+	if status != http.StatusBadRequest || testErrorCode(t, data) != "time_rule_overlap" {
+		t.Fatalf("same-weekday overlap status=%d body=%s", status, data)
+	}
 	holidayOverlap := map[string]any{
 		"name": "国庆重叠", "model": "deepseek-chat", "weekdays": 127,
 		"start_minute": 0, "end_minute": 60, "start_date": "2027-10-02", "end_date": "2027-10-03",

@@ -259,8 +259,8 @@ export function TimePricingRules() {
         </button>
       </div>
       <div className="pricing-hint">
-        按请求开始时间在网关时区（{timezone}）匹配；导入的历史用量按小时桶中点估算。可同时配置循环规则（例如每天夜间闲时）和指定日期规则（例如法定节假日全天闲时）；
-        指定日期规则会覆盖同一模型的循环规则，同类型规则时间段不能重叠。倍率 1 表示原价。
+        按请求开始时间在网关时区（{timezone}）匹配；导入的历史用量按小时桶中点估算。可同时配置夜间循环规则、周末规则和指定日期（节假日）规则：
+        指定日期规则优先于星期循环规则，更具体的星期规则（如周末）优先于每天规则；相同日期范围和星期的规则时间段不能重叠。倍率 1 表示原价。
       </div>
 
       {loadError && (
@@ -455,7 +455,7 @@ export function TimePricingRules() {
               </div>
             )}
             <div className="field-help">
-              按网关时区 {timezone} 计算；支持跨午夜（例如 23:00–01:00 表示从所选日期的 23:00 到次日 01:00）。同类型规则时间段不能重叠。
+              按网关时区 {timezone} 计算；支持跨午夜（例如 23:00–01:00 表示从所选日期的 23:00 到次日 01:00）。相同日期范围和星期的规则不能重叠；周末等更具体的星期规则可覆盖每天规则。
             </div>
             <div className="form-switches">
               <div className="checkbox-row">

@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"math/bits"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -208,11 +210,16 @@ func costRowExpression(alias, modelExpr string, rules []PricingTimeRule) string 
 			ordered = append(ordered, rule)
 		}
 	}
+	weekly := make([]PricingTimeRule, 0, len(rules))
 	for _, rule := range rules {
 		if rule.StartDate == "" || rule.EndDate == "" {
-			ordered = append(ordered, rule)
+			weekly = append(weekly, rule)
 		}
 	}
+	sort.SliceStable(weekly, func(i, j int) bool {
+		return bits.OnesCount8(uint8(weekly[i].Weekdays)) < bits.OnesCount8(uint8(weekly[j].Weekdays))
+	})
+	ordered = append(ordered, weekly...)
 	var b strings.Builder
 	b.WriteString("(")
 	b.WriteString(base)

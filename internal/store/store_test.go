@@ -337,6 +337,34 @@ func TestPricingTimeRuleCost(t *testing.T) {
 	if math.Abs(holidayStats.Totals.EstimatedCostUSD-0.0006) > 1e-9 {
 		t.Fatalf("holiday all-day override cost = %.9f, want 0.0006", holidayStats.Totals.EstimatedCostUSD)
 	}
+	// Weekend all-day rule may overlap the daily night rule; the narrower weekday scope wins.
+	if _, err := s.CreatePricingTimeRule(ctx, PricingTimeRule{
+		Name: "周末闲时", Model: "deepseek-chat", Weekdays: 65, AllDay: true, Multiplier: 0.5, Enabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	satNight := time.Date(2027, 1, 2, 1, 0, 0, 0, loc)
+	addRequest("req-weekend-night", satNight, "deepseek-chat", 1000, 0)
+	satDay := time.Date(2027, 1, 2, 12, 0, 0, 0, loc)
+	addRequest("req-weekend-day", satDay, "deepseek-chat", 1000, 0)
+	monNight := time.Date(2027, 1, 4, 1, 0, 0, 0, loc)
+	addRequest("req-monday-night", monNight, "deepseek-chat", 1000, 0)
+	monDay := time.Date(2027, 1, 4, 12, 0, 0, 0, loc)
+	addRequest("req-monday-day", monDay, "deepseek-chat", 1000, 0)
+	weekendStats, err := s.GetStats(ctx, satNight.Add(-time.Hour).UnixMilli(), satDay.Add(time.Hour).UnixMilli(), []string{"2027-01-02"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if math.Abs(weekendStats.Totals.EstimatedCostUSD-0.001) > 1e-9 {
+		t.Fatalf("weekend all-day cost = %.9f, want 0.001", weekendStats.Totals.EstimatedCostUSD)
+	}
+	mondayStats, err := s.GetStats(ctx, monNight.Add(-time.Hour).UnixMilli(), monDay.Add(time.Hour).UnixMilli(), []string{"2027-01-04"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if math.Abs(mondayStats.Totals.EstimatedCostUSD-0.0015) > 1e-9 {
+		t.Fatalf("monday night/day cost = %.9f, want 0.0015", mondayStats.Totals.EstimatedCostUSD)
+	}
 
 	stats, err := s.GetStats(ctx, offpeak.Add(-time.Hour).UnixMilli(), peak.Add(time.Hour).UnixMilli(), []string{"2027-01-01"})
 	if err != nil {

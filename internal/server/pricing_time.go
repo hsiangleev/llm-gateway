@@ -132,6 +132,11 @@ func timeRulesOverlap(a, b store.PricingTimeRule) bool {
 			return false
 		}
 	}
+	if !aDated && !bDated && a.Weekdays != b.Weekdays {
+		// Different weekday scopes are allowed; the narrower weekday scope
+		// (for example weekend vs every day) takes precedence in cost SQL.
+		return false
+	}
 	ai := timeRuleIntervals(a)
 	bi := timeRuleIntervals(b)
 	for _, x := range ai {
@@ -161,7 +166,7 @@ func (s *Server) validateTimeRuleOverlap(r *http.Request, rule store.PricingTime
 			if label == "" {
 				label = existing.Model
 			}
-			return fmt.Errorf("与规则「%s」的时间段重叠", label)
+			return fmt.Errorf("与规则「%s」的时间段重叠（相同日期范围和星期的规则不能重叠；周末等更具体的星期规则可覆盖每天规则，指定日期规则可覆盖循环规则）", label)
 		}
 	}
 	return nil
