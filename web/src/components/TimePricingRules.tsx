@@ -277,7 +277,7 @@ export function TimePricingRules() {
       <div className="pricing-hint">
         按请求开始时间在网关时区（{timezone}）匹配；导入的历史用量按小时桶中点估算。可同时配置夜间循环规则、周末规则、法定节假日规则和指定日期规则：
         指定日期规则优先于法定节假日规则，法定节假日规则优先于工作日/周末/每天规则，更具体的星期规则（如周末）优先于每天规则；相同日期范围和星期的规则时间段不能重叠。
-        「工作日」不含法定节假日，但调休上班日算工作日；「周末」也不含法定节假日，调休上班日不算周末。法定节假日使用内置中国节假日日历（2025–2027）。倍率 1 表示原价。
+        「工作日」不含法定节假日；调休上班的周六/周日算不算工作日，由每条规则的开关决定。法定节假日使用内置中国节假日日历（2025–2027）。倍率 1 表示原价。
       </div>
 
       {loadError && (
@@ -321,8 +321,8 @@ export function TimePricingRules() {
                   <td><code className="mono">{rule.model}</code></td>
                   <td>
                     {rule.holiday ? "法定节假日" : weekdaysLabel(rule.weekdays)}
-                    {rule.holiday && <div className="cell-sub">调休上班按工作日</div>}
-                    {!rule.holiday && rule.exclude_adjusted && <div className="cell-sub">调休上班按原星期</div>}
+                    {rule.holiday && <div className="cell-sub">仅法定节假日放假日期</div>}
+                    {!rule.holiday && rule.exclude_adjusted && <div className="cell-sub">调休上班日不算工作日</div>}
                     {!rule.holiday && (rule.start_date || rule.end_date) && (
                       <div className="cell-sub">{rule.start_date} ~ {rule.end_date}</div>
                     )}
@@ -419,8 +419,8 @@ export function TimePricingRules() {
                     <option key={option.value} value={option.value}>{option.label}</option>
                   ))}
                 </select>
-                {form.holiday && <small>内置 2025–2027 年国务院公布的放假安排；调休上班日按工作日处理。</small>}
-                {!form.holiday && form.weekdays === 62 && <small>周一至周五，但排除法定节假日；调休上班日算工作日。</small>}
+                {form.holiday && <small>内置 2025–2027 年国务院公布的放假安排；调休上班日不算法定节假日。</small>}
+                {!form.holiday && form.weekdays === 62 && <small>周一至周五，排除法定节假日；调休上班日是否算工作日由下方开关决定。</small>}
               </label>
               <label className="field">
                 <span>计费倍率</span>
@@ -466,7 +466,7 @@ export function TimePricingRules() {
             )}
             {form.holiday && (
               <div className="field-help">
-                使用内置中国法定节假日日历（2025–2027）；调休上班日按工作日处理：不享受周末规则，适用工作日规则。法定节假日规则优先于工作日、周末和每天规则。
+                使用内置中国法定节假日日历（2025–2027）；调休上班日不算法定节假日。法定节假日规则优先于工作日、周末和每天规则。
               </div>
             )}
             {!form.allDay && (
@@ -506,12 +506,12 @@ export function TimePricingRules() {
                 <div className="checkbox-row">
                   <Toggle
                     checked={!form.excludeAdjusted}
-                    label="调休上班日按工作日"
+                    label="调休上班日算工作日"
                     onChange={(next) => setForm({ ...form, excludeAdjusted: !next })}
                   />
                   <div>
-                    <strong>调休上班日按工作日</strong>
-                    <small>开启时调休上班的周六/周日算工作日、不命中周末规则；关闭后按原星期判断（按周六/周日算，会命中周末规则）。</small>
+                    <strong>调休上班日算工作日</strong>
+                    <small>开启时，调休上班的周六/周日算工作日，不命中周末规则；关闭时不算工作日，按周六/周日算，会命中周末规则。</small>
                   </div>
                 </div>
               )}
