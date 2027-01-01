@@ -12,6 +12,7 @@ interface ChannelForm {
   apiKey: string;
   enabled: boolean;
   injectStreamUsage: boolean;
+  pricingProvider: string;
 }
 
 const emptyForm: ChannelForm = {
@@ -20,11 +21,13 @@ const emptyForm: ChannelForm = {
   apiKey: "",
   enabled: true,
   injectStreamUsage: true,
+  pricingProvider: "",
 };
 
 export function ChannelsPage() {
   const toast = useToast();
   const [channels, setChannels] = useState<ChannelInfo[]>([]);
+  const [providers, setProviders] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [formMode, setFormMode] = useState<"create" | "edit" | null>(null);
@@ -41,8 +44,12 @@ export function ChannelsPage() {
     setLoading(true);
     setLoadError("");
     try {
-      const data = await api.get<{ items: ChannelInfo[] }>("/api/channels");
+      const [data, providerData] = await Promise.all([
+        api.get<{ items: ChannelInfo[] }>("/api/channels"),
+        api.get<{ items: string[] }>("/api/pricing/providers").catch(() => ({ items: [] })),
+      ]);
       setChannels(data.items ?? []);
+      setProviders(providerData.items ?? []);
     } catch (err) {
       setLoadError(errorMessage(err));
     } finally {
@@ -70,6 +77,7 @@ export function ChannelsPage() {
       apiKey: "",
       enabled: channel.enabled,
       injectStreamUsage: channel.inject_stream_usage,
+      pricingProvider: channel.pricing_provider ?? "",
     });
     setFormError("");
     setShowKey(false);
@@ -104,6 +112,7 @@ export function ChannelsPage() {
           api_key: form.apiKey.trim(),
           enabled: form.enabled,
           inject_stream_usage: form.injectStreamUsage,
+          pricing_provider: form.pricingProvider,
         });
         setChannels((current) => [result.channel, ...current]);
         toast.success("上游已创建");
@@ -113,6 +122,7 @@ export function ChannelsPage() {
           base_url: form.baseURL.trim(),
           enabled: form.enabled,
           inject_stream_usage: form.injectStreamUsage,
+          pricing_provider: form.pricingProvider,
         };
         if (form.apiKey.trim()) payload.api_key = form.apiKey.trim();
         const result = await api.patch<{ channel: ChannelInfo }>(`/api/channels/${editing.id}`, payload);
@@ -208,6 +218,7 @@ export function ChannelsPage() {
                   <th>密钥</th>
                   <th>启用</th>
                   <th>用量注入</th>
+                  <th>价格 Provider</th>
                   <th className="num">路由</th>
                   <th className="actions-col">操作</th>
                 </tr>
@@ -244,6 +255,9 @@ export function ChannelsPage() {
                     </td>
                     <td>
                       <span className="mini-tag">{channel.inject_stream_usage ? "自动请求用量" : "保持原样"}</span>
+                    </td>
+                    <td>
+                      <span className={channel.pricing_provider ? "mini-tag" : "mini-tag muted"}>{channel.pricing_provider || "自动"}</span>
                     </td>
                     <td className="num">
                       <span className={channel.route_count ? "count-chip" : "count-chip muted"}>{channel.route_count}</span>
@@ -315,6 +329,20 @@ export function ChannelsPage() {
             <div className="field-help">
               系统会在这个地址后追加接口路径。不要在这里填写 /chat/completions 或 /images/generations。
             </div>
+            <label className="field">
+              <span>价格 Provider（可选）</span>
+              <select
+                className="text-input select-input"
+                value={form.pricingProvider}
+                onChange={(event) => setForm({ ...form, pricingProvider: event.target.value })}
+              >
+                <option value="">自动匹配（按名称和 Base URL）</option>
+                {providers.map((provider) => (
+                  <option key={provider} value={provider}>{provider}</option>
+                ))}
+              </select>
+              <small>用于费用估算的 models.dev 价格来源。留空则按上游名称和 Base URL 自动匹配；手动选择后优先使用该 Provider 的价格。</small>
+            </label>
             <label className="field">
               <span>上游 API Key</span>
               <div className="input-with-action">

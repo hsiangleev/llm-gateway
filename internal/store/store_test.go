@@ -120,11 +120,11 @@ func TestKeysChannelsRoutes(t *testing.T) {
 		t.Fatalf("unexpected key: %+v", found)
 	}
 
-	ch1, err := s.CreateChannel(ctx, "deepseek-a", "https://api.deepseek.com", "enc", "1234", true, true)
+	ch1, err := s.CreateChannel(ctx, "deepseek-a", "https://api.deepseek.com", "enc", "1234", "", true, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ch2, err := s.CreateChannel(ctx, "openai", "https://api.openai.com/v1", "", "", true, false)
+	ch2, err := s.CreateChannel(ctx, "openai", "https://api.openai.com/v1", "", "", "", true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestKeysChannelsRoutes(t *testing.T) {
 	if err := s.DeleteRoute(ctx, low.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.UpdateChannel(ctx, ch1.ID, "deepseek", "https://api.deepseek.com", "enc2", "5678", false, false); err != nil {
+	if err := s.UpdateChannel(ctx, ch1.ID, "deepseek", "https://api.deepseek.com", "enc2", "5678", "deepseek", false, false); err != nil {
 		t.Fatal(err)
 	}
 	routes, _ = s.ActiveRelayRoutes(ctx, "deepseek-chat", CapabilityChat)

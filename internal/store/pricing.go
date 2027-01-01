@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 	"time"
 )
@@ -177,6 +178,80 @@ func escapeLike(value string) string {
 	value = strings.ReplaceAll(value, `%`, `\%`)
 	value = strings.ReplaceAll(value, `_`, `\_`)
 	return value
+}
+
+func (s *Store) ListModelPrices(ctx context.Context) ([]ModelPrice, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT provider, model, display_name, input_per_million, output_per_million,
+		cache_read_per_million, cache_write_per_million, currency, synced_at FROM model_prices ORDER BY provider ASC, model ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ModelPrice{}
+	for rows.Next() {
+		var item ModelPrice
+		var cacheRead, cacheWrite sql.NullFloat64
+		if err := rows.Scan(&item.Provider, &item.Model, &item.DisplayName, &item.InputPerMillion,
+			&item.OutputPerMillion, &cacheRead, &cacheWrite, &item.Currency, &item.SyncedAt); err != nil {
+			return nil, err
+		}
+		if cacheRead.Valid {
+			v := cacheRead.Float64
+			item.CacheReadPerMillion = &v
+		}
+		if cacheWrite.Valid {
+			v := cacheWrite.Float64
+			item.CacheWritePerMillion = &v
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ReplaceResolvedModelPrices(ctx context.Context, resolved []ResolvedModelPrice) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM resolved_model_prices`); err != nil {
+		return err
+	}
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO resolved_model_prices(model, provider, display_name,
+		input_per_million, output_per_million, cache_read_per_million, cache_write_per_million, currency, synced_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	now := time.Now().UnixMilli()
+	for _, e := range resolved {
+		if _, err := stmt.ExecContext(ctx, truncate(e.Model, 256), truncate(e.Provider, 128), truncate(e.DisplayName, 256),
+			e.InputPerMillion, e.OutputPerMillion, e.CacheReadPerMillion, e.CacheWritePerMillion, "USD", now); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE pricing_meta SET model_count = ? WHERE id = 1`, len(resolved)); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) ListPricingProviders(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT provider FROM model_prices ORDER BY provider ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var provider string
+		if err := rows.Scan(&provider); err != nil {
+			return nil, err
+		}
+		out = append(out, provider)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) ListUnpricedModels(ctx context.Context, limit int) ([]string, error) {

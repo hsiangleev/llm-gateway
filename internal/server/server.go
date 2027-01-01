@@ -161,6 +161,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("DELETE /api/usage-imports/{id}", s.active(s.handleUsageImportDelete))
 	mux.Handle("GET /api/pricing", s.active(s.handlePricingStatus))
 	mux.Handle("GET /api/pricing/models", s.active(s.handlePricingModels))
+	mux.Handle("GET /api/pricing/providers", s.active(s.handlePricingProviders))
 	mux.Handle("POST /api/pricing/sync", s.active(s.handlePricingSync))
 	mux.Handle("GET /api/playground/image", s.active(s.handlePlaygroundImage))
 

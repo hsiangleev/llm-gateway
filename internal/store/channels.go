@@ -17,18 +17,19 @@ type Channel struct {
 	APIKeyHint        string
 	Enabled           bool
 	InjectStreamUsage bool
+	PricingProvider   string
 	CreatedAt         int64
 	UpdatedAt         int64
 	RouteCount        int
 }
 
 const channelCols = `c.id, c.name, c.base_url, c.api_key_enc, c.api_key_hint, c.enabled, c.inject_stream_usage,
-	c.created_at, c.updated_at, (SELECT COUNT(*) FROM model_routes r WHERE r.channel_id = c.id)`
+	c.pricing_provider, c.created_at, c.updated_at, (SELECT COUNT(*) FROM model_routes r WHERE r.channel_id = c.id)`
 
 func scanChannel(row Scanner, withRouteCount bool) (*Channel, error) {
 	var c Channel
 	var enabled, inject int
-	dest := []any{&c.ID, &c.Name, &c.BaseURL, &c.APIKeyEnc, &c.APIKeyHint, &enabled, &inject, &c.CreatedAt, &c.UpdatedAt}
+	dest := []any{&c.ID, &c.Name, &c.BaseURL, &c.APIKeyEnc, &c.APIKeyHint, &enabled, &inject, &c.PricingProvider, &c.CreatedAt, &c.UpdatedAt}
 	if withRouteCount {
 		dest = append(dest, &c.RouteCount)
 	}
@@ -61,10 +62,10 @@ func (s *Store) GetChannel(ctx context.Context, id int64) (*Channel, error) {
 	return scanChannel(s.db.QueryRowContext(ctx, `SELECT `+channelCols+` FROM channels c WHERE c.id = ?`, id), true)
 }
 
-func (s *Store) CreateChannel(ctx context.Context, name, baseURL, encryptedKey, keyHint string, enabled, injectStreamUsage bool) (*Channel, error) {
+func (s *Store) CreateChannel(ctx context.Context, name, baseURL, encryptedKey, keyHint, pricingProvider string, enabled, injectStreamUsage bool) (*Channel, error) {
 	now := time.Now().UnixMilli()
-	res, err := s.db.ExecContext(ctx, `INSERT INTO channels(name, base_url, api_key_enc, api_key_hint, enabled, inject_stream_usage, created_at, updated_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?)`, name, baseURL, encryptedKey, keyHint, boolInt(enabled), boolInt(injectStreamUsage), now, now)
+	res, err := s.db.ExecContext(ctx, `INSERT INTO channels(name, base_url, api_key_enc, api_key_hint, pricing_provider, enabled, inject_stream_usage, created_at, updated_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`, name, baseURL, encryptedKey, keyHint, pricingProvider, boolInt(enabled), boolInt(injectStreamUsage), now, now)
 	if err != nil {
 		return nil, err
 	}
@@ -73,13 +74,13 @@ func (s *Store) CreateChannel(ctx context.Context, name, baseURL, encryptedKey, 
 		return nil, err
 	}
 	return &Channel{ID: id, Name: name, BaseURL: baseURL, APIKeyEnc: encryptedKey, APIKeyHint: keyHint,
-		Enabled: enabled, InjectStreamUsage: injectStreamUsage, CreatedAt: now, UpdatedAt: now}, nil
+		PricingProvider: pricingProvider, Enabled: enabled, InjectStreamUsage: injectStreamUsage, CreatedAt: now, UpdatedAt: now}, nil
 }
 
-func (s *Store) UpdateChannel(ctx context.Context, id int64, name, baseURL, encryptedKey, keyHint string, enabled, injectStreamUsage bool) error {
+func (s *Store) UpdateChannel(ctx context.Context, id int64, name, baseURL, encryptedKey, keyHint, pricingProvider string, enabled, injectStreamUsage bool) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE channels SET name = ?, base_url = ?, api_key_enc = ?, api_key_hint = ?,
-		enabled = ?, inject_stream_usage = ?, updated_at = ? WHERE id = ?`,
-		name, baseURL, encryptedKey, keyHint, boolInt(enabled), boolInt(injectStreamUsage), time.Now().UnixMilli(), id)
+		pricing_provider = ?, enabled = ?, inject_stream_usage = ?, updated_at = ? WHERE id = ?`,
+		name, baseURL, encryptedKey, keyHint, pricingProvider, boolInt(enabled), boolInt(injectStreamUsage), time.Now().UnixMilli(), id)
 	if err != nil {
 		return err
 	}

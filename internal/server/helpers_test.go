@@ -216,11 +216,15 @@ func (f *testFixture) createAPIKey(name string) keyCreateResponse {
 	return decodeBody[keyCreateResponse](f.t, data)
 }
 
-func (f *testFixture) createChannel(name, baseURL, apiKey string, enabled, inject bool) channelResponse {
+func (f *testFixture) createChannel(name, baseURL, apiKey string, enabled, inject bool, pricingProvider ...string) channelResponse {
 	f.t.Helper()
-	status, data := f.postJSON("/api/channels", map[string]any{
+	payload := map[string]any{
 		"name": name, "base_url": baseURL, "api_key": apiKey, "enabled": enabled, "inject_stream_usage": inject,
-	})
+	}
+	if len(pricingProvider) > 0 {
+		payload["pricing_provider"] = pricingProvider[0]
+	}
+	status, data := f.postJSON("/api/channels", payload)
 	if status != http.StatusCreated {
 		f.t.Fatalf("create channel status %d: %s", status, data)
 	}

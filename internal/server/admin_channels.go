@@ -17,6 +17,7 @@ type channelResponse struct {
 	HasAPIKey         bool   `json:"has_api_key"`
 	Enabled           bool   `json:"enabled"`
 	InjectStreamUsage bool   `json:"inject_stream_usage"`
+	PricingProvider   string `json:"pricing_provider"`
 	CreatedAt         int64  `json:"created_at"`
 	UpdatedAt         int64  `json:"updated_at"`
 	RouteCount        int    `json:"route_count"`
@@ -25,7 +26,7 @@ type channelResponse struct {
 func channelResponseFrom(c *store.Channel) channelResponse {
 	return channelResponse{ID: c.ID, Name: c.Name, BaseURL: c.BaseURL, APIKeyHint: c.APIKeyHint,
 		HasAPIKey: c.APIKeyEnc != "", Enabled: c.Enabled, InjectStreamUsage: c.InjectStreamUsage,
-		CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt, RouteCount: c.RouteCount}
+		PricingProvider: c.PricingProvider, CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt, RouteCount: c.RouteCount}
 }
 
 func (s *Server) handleChannelsList(w http.ResponseWriter, r *http.Request, _ *store.Session) {
@@ -48,6 +49,7 @@ func (s *Server) handleChannelsCreate(w http.ResponseWriter, r *http.Request, _ 
 		APIKey            string `json:"api_key"`
 		Enabled           *bool  `json:"enabled"`
 		InjectStreamUsage *bool  `json:"inject_stream_usage"`
+		PricingProvider   string `json:"pricing_provider"`
 	}
 	if !readAdminJSON(w, r, &req) {
 		return
@@ -80,7 +82,12 @@ func (s *Server) handleChannelsCreate(w http.ResponseWriter, r *http.Request, _ 
 	if apiKey != "" {
 		hint = keyHint(apiKey)
 	}
-	channel, err := s.store.CreateChannel(r.Context(), name, baseURL, encrypted, hint, enabled, inject)
+	pricingProvider, err := normalizePricingProvider(req.PricingProvider)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_pricing_provider", err.Error())
+		return
+	}
+	channel, err := s.store.CreateChannel(r.Context(), name, baseURL, encrypted, hint, pricingProvider, enabled, inject)
 	if err != nil {
 		writeServerError(w, err)
 		return
@@ -90,6 +97,7 @@ func (s *Server) handleChannelsCreate(w http.ResponseWriter, r *http.Request, _ 
 		writeServerError(w, err)
 		return
 	}
+	s.refreshResolvedPricing(r.Context())
 	writeJSON(w, http.StatusCreated, map[string]any{"channel": channelResponseFrom(channel)})
 }
 
@@ -106,6 +114,7 @@ func (s *Server) handleChannelsUpdate(w http.ResponseWriter, r *http.Request, _ 
 		ClearAPIKey       bool    `json:"clear_api_key"`
 		Enabled           *bool   `json:"enabled"`
 		InjectStreamUsage *bool   `json:"inject_stream_usage"`
+		PricingProvider   *string `json:"pricing_provider"`
 	}
 	if !readAdminJSON(w, r, &req) {
 		return
@@ -154,8 +163,16 @@ func (s *Server) handleChannelsUpdate(w http.ResponseWriter, r *http.Request, _ 
 	if req.InjectStreamUsage != nil {
 		channel.InjectStreamUsage = *req.InjectStreamUsage
 	}
+	if req.PricingProvider != nil {
+		pricingProvider, err := normalizePricingProvider(*req.PricingProvider)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_pricing_provider", err.Error())
+			return
+		}
+		channel.PricingProvider = pricingProvider
+	}
 	if err := s.store.UpdateChannel(r.Context(), id, channel.Name, channel.BaseURL, channel.APIKeyEnc,
-		channel.APIKeyHint, channel.Enabled, channel.InjectStreamUsage); err != nil {
+		channel.APIKeyHint, channel.PricingProvider, channel.Enabled, channel.InjectStreamUsage); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "not_found", "上游不存在")
 		} else {
@@ -168,6 +185,7 @@ func (s *Server) handleChannelsUpdate(w http.ResponseWriter, r *http.Request, _ 
 		writeServerError(w, err)
 		return
 	}
+	s.refreshResolvedPricing(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{"channel": channelResponseFrom(updated)})
 }
 
@@ -188,5 +206,6 @@ func (s *Server) handleChannelsDelete(w http.ResponseWriter, r *http.Request, _ 
 		}
 		return
 	}
+	s.refreshResolvedPricing(r.Context())
 	w.WriteHeader(http.StatusNoContent)
 }

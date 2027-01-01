@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -11,6 +12,40 @@ import (
 
 	"llm-gateway/internal/store"
 )
+
+func TestExplicitPricingProviderOverride(t *testing.T) {
+	order := pricingProviderOrder([]string{"deepseek", "opencode-go"}, []store.Channel{
+		{Name: "company relay", BaseURL: "https://relay.example/v1", PricingProvider: "DeepSeek"},
+		{Name: "opencode-go", BaseURL: "https://opencode.example/v1"},
+	})
+	if len(order) < 2 || order[0] != "deepseek" || order[1] != "opencode-go" {
+		t.Fatalf("explicit pricing provider should rank first, got %+v", order)
+	}
+	fallback := pricingProviderOrder([]string{"deepseek", "opencode-go"}, []store.Channel{
+		{Name: "company relay", BaseURL: "https://relay.example/v1", PricingProvider: "unknown"},
+		{Name: "opencode-go", BaseURL: "https://opencode.example/v1"},
+	})
+	if len(fallback) < 2 || fallback[0] != "opencode-go" {
+		t.Fatalf("unknown explicit provider should be ignored and fall back to name matching, got %+v", fallback)
+	}
+
+	f := newTestFixture(t, nil)
+	_ = f.initialAdminSetup()
+	channel := f.createChannel("company relay", "https://relay.example/v1", upstreamKey, true, true, "DeepSeek")
+	if channel.PricingProvider != "deepseek" {
+		t.Fatalf("channel pricing_provider = %q, want deepseek", channel.PricingProvider)
+	}
+	status, data, _ := f.do(http.MethodPatch, fmt.Sprintf("/api/channels/%d", channel.ID), []byte(`{"pricing_provider":""}`), "application/json", nil)
+	if status != http.StatusOK {
+		t.Fatalf("update channel status %d: %s", status, data)
+	}
+	updated := decodeBody[struct {
+		Channel channelResponse `json:"channel"`
+	}](t, data)
+	if updated.Channel.PricingProvider != "" {
+		t.Fatalf("cleared pricing_provider = %q, want empty", updated.Channel.PricingProvider)
+	}
+}
 
 func TestModelPricingSyncAndCostEstimate(t *testing.T) {
 	f := newTestFixture(t, nil)
@@ -86,6 +121,16 @@ func TestModelPricingSyncAndCostEstimate(t *testing.T) {
 		math.Abs(price.OutputPerMillion-4.0) > 1e-9 || math.Abs(price.CacheReadPerMillion-0.02) > 1e-9 ||
 		price.CacheWritePerMillion != 0 || price.Currency != "USD" {
 		t.Fatalf("unexpected resolved model price: %+v", price)
+	}
+	status, data, _ = f.do(http.MethodGet, "/api/pricing/providers", nil, "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("pricing providers status %d: %s", status, data)
+	}
+	providerList := decodeBody[struct {
+		Items []string `json:"items"`
+	}](t, data)
+	if len(providerList.Items) != 2 || providerList.Items[0] != "deepseek" || providerList.Items[1] != "opencode-go" {
+		t.Fatalf("unexpected pricing providers: %+v", providerList.Items)
 	}
 
 	// Real gateway request: prompt 1000 (cached 400), completion 100.
@@ -186,5 +231,20 @@ func TestModelPricingSyncAndCostEstimate(t *testing.T) {
 	after = decodeBody[pricingStatusResponse](t, data)
 	if len(after.UnpricedModels) != 1 || after.UnpricedModels[0] != "model-x" {
 		t.Fatalf("expected model-x in unpriced list, got %+v", after.UnpricedModels)
+	}
+
+	// Changing a channel's explicit pricing provider immediately re-resolves prices.
+	status, data, _ = f.do(http.MethodPatch, fmt.Sprintf("/api/channels/%d", channel.ID),
+		[]byte(`{"pricing_provider":"deepseek"}`), "application/json", nil)
+	if status != http.StatusOK {
+		t.Fatalf("set channel pricing provider status %d: %s", status, data)
+	}
+	status, data, _ = f.do(http.MethodGet, "/api/pricing/models?q=deepseek&page_size=10", nil, "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("pricing models after provider override status %d: %s", status, data)
+	}
+	models = decodeBody[pricingModelsResponse](t, data)
+	if len(models.Items) != 1 || models.Items[0].Provider != "deepseek" || math.Abs(models.Items[0].InputPerMillion-0.15) > 1e-9 {
+		t.Fatalf("explicit pricing provider did not refresh resolved price: %+v", models.Items)
 	}
 }

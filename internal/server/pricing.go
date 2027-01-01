@@ -306,6 +306,12 @@ func pricingProviderOrder(providers []string, channels []store.Channel) []string
 		}
 	}
 	for _, channel := range channels {
+		add(strings.ToLower(strings.TrimSpace(channel.PricingProvider)))
+	}
+	for _, channel := range channels {
+		if strings.TrimSpace(channel.PricingProvider) != "" {
+			continue
+		}
 		haystack := strings.ToLower(channel.Name + " " + channel.BaseURL)
 		for _, provider := range providers {
 			if len(provider) >= 3 && strings.Contains(haystack, provider) {
@@ -430,6 +436,49 @@ func (s *Server) handlePricingModels(w http.ResponseWriter, r *http.Request, _ *
 	writeJSON(w, http.StatusOK, pricingModelsResponse{
 		Items: items, Total: total, Page: page, PageSize: pageSize, PageCount: pageCount,
 	})
+}
+
+func (s *Server) refreshResolvedPricing(ctx context.Context) {
+	s.pricingMu.Lock()
+	defer s.pricingMu.Unlock()
+	entries, err := s.store.ListModelPrices(ctx)
+	if err != nil {
+		slog.Warn("list model prices failed", "error", err)
+		return
+	}
+	if len(entries) == 0 {
+		return
+	}
+	channels, err := s.store.ListChannels(ctx)
+	if err != nil {
+		slog.Warn("list channels for pricing failed", "error", err)
+		return
+	}
+	providerSet := make(map[string]struct{}, len(entries))
+	for _, entry := range entries {
+		providerSet[entry.Provider] = struct{}{}
+	}
+	providers := make([]string, 0, len(providerSet))
+	for provider := range providerSet {
+		providers = append(providers, provider)
+	}
+	sort.Strings(providers)
+	resolved := resolveModelPrices(entries, pricingProviderOrder(providers, channels))
+	if len(resolved) == 0 {
+		return
+	}
+	if err := s.store.ReplaceResolvedModelPrices(ctx, resolved); err != nil {
+		slog.Warn("refresh resolved pricing failed", "error", err)
+	}
+}
+
+func (s *Server) handlePricingProviders(w http.ResponseWriter, r *http.Request, _ *store.Session) {
+	providers, err := s.store.ListPricingProviders(r.Context())
+	if err != nil {
+		writeServerError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": providers})
 }
 
 func (s *Server) handlePricingSync(w http.ResponseWriter, r *http.Request, _ *store.Session) {

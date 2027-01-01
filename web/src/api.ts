@@ -37,6 +37,7 @@ export interface ChannelInfo {
   has_api_key: boolean;
   enabled: boolean;
   inject_stream_usage: boolean;
+  pricing_provider: string;
   created_at: number;
   updated_at: number;
   route_count: number;

@@ -23,6 +23,22 @@ func validateDisplayName(value string, maxLen int) (string, error) {
 	return value, nil
 }
 
+func normalizePricingProvider(value string) (string, error) {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if value == "" {
+		return "", nil
+	}
+	if len(value) > 64 {
+		return "", errors.New("价格 Provider 不能超过 64 个字符")
+	}
+	for _, r := range value {
+		if r <= ' ' || r == 0x7f {
+			return "", errors.New("价格 Provider 不能包含空白或控制字符")
+		}
+	}
+	return value, nil
+}
+
 func normalizeBaseURL(value string) (string, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
