@@ -21,7 +21,6 @@ import {
   cacheHitRate,
   cacheInputBreakdown,
   errorMessage,
-  formatCostUSD,
   formatDuration,
   formatNumber,
   formatTokenCount,
@@ -31,6 +30,7 @@ import { CopyButton, EmptyState, PageHeader, Spinner } from "../components/ui";
 import { UsageTrendChart } from "../components/UsageTrendChart";
 import { YearActivityPanel, type ActivitySelection } from "../components/YearActivityPanel";
 import { useAuth } from "../auth";
+import { useCurrency } from "../currency";
 
 const ranges = [
   { value: 1, label: "今日" },
@@ -66,6 +66,7 @@ function trendSubtitle(days: number, granularity: string, year: number): string 
 
 export function DashboardPage() {
   const { state: authState } = useAuth();
+  const { formatCost } = useCurrency();
   const currentYear = new Date().getFullYear();
   const [days, setDays] = useState(1);
   const [selectedYear, setSelectedYear] = useState(currentYear);
@@ -303,8 +304,8 @@ export function DashboardPage() {
             <div className="stat-card">
               <div className="stat-icon green"><Coins size={19} /></div>
               <div className="stat-label">估算费用</div>
-              <div className="stat-value" title={totals.estimated_cost_usd > 0 ? `$${totals.estimated_cost_usd.toFixed(6)} USD` : undefined}>
-                {formatCostUSD(totals.estimated_cost_usd)}
+              <div className="stat-value" title={totals.estimated_cost_usd > 0 ? formatCost(totals.estimated_cost_usd, true) : undefined}>
+                {formatCost(totals.estimated_cost_usd)}
               </div>
               <div className="stat-foot">按 models.dev 参考价估算 · 非实际账单</div>
             </div>
@@ -372,6 +373,7 @@ function BreakdownTable({
   rows: StatByKey[];
   total: number;
 }) {
+  const { formatCost } = useCurrency();
   return (
     <div className="panel">
       <div className="panel-head">
@@ -416,8 +418,8 @@ function BreakdownTable({
                   >
                     {cacheHitRate(row)}
                   </td>
-                  <td className="num" title={row.estimated_cost_usd > 0 ? `$${row.estimated_cost_usd.toFixed(6)} USD` : undefined}>
-                    {formatCostUSD(row.estimated_cost_usd)}
+                  <td className="num" title={row.estimated_cost_usd > 0 ? formatCost(row.estimated_cost_usd, true) : undefined}>
+                    {formatCost(row.estimated_cost_usd)}
                   </td>
                   <td className="num">{formatNumber(row.images)}</td>
                 </tr>
@@ -432,6 +434,7 @@ function BreakdownTable({
 }
 
 function ModelBreakdown({ rows, total }: { rows: StatByModel[]; total: number }) {
+  const { formatCost } = useCurrency();
   return (
     <div className="panel">
       <div className="panel-head">
@@ -481,8 +484,8 @@ function ModelBreakdown({ rows, total }: { rows: StatByModel[]; total: number })
                   <td className="num">
                     {row.avg_first_token_ms !== undefined ? formatDuration(row.avg_first_token_ms) : "—"}
                   </td>
-                  <td className="num" title={row.estimated_cost_usd > 0 ? `$${row.estimated_cost_usd.toFixed(6)} USD` : undefined}>
-                    {formatCostUSD(row.estimated_cost_usd)}
+                  <td className="num" title={row.estimated_cost_usd > 0 ? formatCost(row.estimated_cost_usd, true) : undefined}>
+                    {formatCost(row.estimated_cost_usd)}
                   </td>
                   <td className="num">{formatNumber(row.images)}</td>
                 </tr>

@@ -29,7 +29,6 @@ import {
 import { useAuth } from "../auth";
 import { ConfirmDialog, Modal } from "../components/Modal";
 import { RecoveryCodesPanel } from "../components/RecoveryCodes";
-import { PricingPanel } from "../components/PricingPanel";
 import { UsageImportPanel } from "../components/UsageImportPanel";
 import { CopyButton, EmptyState, PageHeader, Spinner } from "../components/ui";
 import { errorMessage, formatDateTime, formatRemaining, shortUserAgent } from "../utils";
@@ -437,7 +436,6 @@ export function SettingsPage() {
         )}
       </section>
 
-      <PricingPanel />
       <UsageImportPanel />
 
       {passwordOpen && <ChangePasswordModal onClose={() => setPasswordOpen(false)} />}

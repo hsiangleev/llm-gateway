@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"strings"
 	"time"
 )
 
@@ -18,32 +19,37 @@ type ModelPrice struct {
 }
 
 type ResolvedModelPrice struct {
-	Model                string
-	Provider             string
-	DisplayName          string
-	InputPerMillion      float64
-	OutputPerMillion     float64
-	CacheReadPerMillion  float64
-	CacheWritePerMillion float64
-	Currency             string
-	SyncedAt             int64
+	Model                string  `json:"model"`
+	Provider             string  `json:"provider"`
+	DisplayName          string  `json:"display_name"`
+	InputPerMillion      float64 `json:"input_per_million"`
+	OutputPerMillion     float64 `json:"output_per_million"`
+	CacheReadPerMillion  float64 `json:"cache_read_per_million"`
+	CacheWritePerMillion float64 `json:"cache_write_per_million"`
+	Currency             string  `json:"currency"`
+	SyncedAt             int64   `json:"synced_at"`
 }
 
 type PricingMeta struct {
-	Source        string `json:"source"`
-	SourceURL     string `json:"source_url"`
-	SyncedAt      int64  `json:"synced_at"`
-	ProviderCount int    `json:"provider_count"`
-	ModelCount    int    `json:"model_count"`
-	Status        string `json:"status"`
-	Error         string `json:"error"`
+	Source        string  `json:"source"`
+	SourceURL     string  `json:"source_url"`
+	SyncedAt      int64   `json:"synced_at"`
+	ProviderCount int     `json:"provider_count"`
+	ModelCount    int     `json:"model_count"`
+	Status        string  `json:"status"`
+	Error         string  `json:"error"`
+	USDCNYRate    float64 `json:"usd_cny_rate"`
+	FXSource      string  `json:"fx_source"`
+	FXSyncedAt    int64   `json:"fx_synced_at"`
+	FXError       string  `json:"fx_error"`
 }
 
 func (s *Store) GetPricingMeta(ctx context.Context) (*PricingMeta, error) {
 	var meta PricingMeta
-	err := s.db.QueryRowContext(ctx, `SELECT source, source_url, synced_at, provider_count, model_count, status, error
-		FROM pricing_meta WHERE id = 1`).Scan(&meta.Source, &meta.SourceURL, &meta.SyncedAt, &meta.ProviderCount,
-		&meta.ModelCount, &meta.Status, &meta.Error)
+	err := s.db.QueryRowContext(ctx, `SELECT source, source_url, synced_at, provider_count, model_count, status, error,
+		usd_cny_rate, fx_source, fx_synced_at, fx_error FROM pricing_meta WHERE id = 1`).Scan(&meta.Source,
+		&meta.SourceURL, &meta.SyncedAt, &meta.ProviderCount, &meta.ModelCount, &meta.Status, &meta.Error,
+		&meta.USDCNYRate, &meta.FXSource, &meta.FXSyncedAt, &meta.FXError)
 	if err != nil {
 		if isNotFound(err) {
 			return nil, nil
@@ -102,12 +108,16 @@ func (s *Store) ReplacePricing(ctx context.Context, entries []ModelPrice, resolv
 		}
 	}
 	resolvedStmt.Close()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO pricing_meta(id, source, source_url, synced_at, provider_count, model_count, status, error)
-		VALUES(1, ?, ?, ?, ?, ?, ?, '')
+	if _, err := tx.ExecContext(ctx, `INSERT INTO pricing_meta(id, source, source_url, synced_at, provider_count, model_count, status, error,
+		usd_cny_rate, fx_source, fx_synced_at, fx_error)
+		VALUES(1, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET source = excluded.source, source_url = excluded.source_url,
 		synced_at = excluded.synced_at, provider_count = excluded.provider_count,
-		model_count = excluded.model_count, status = excluded.status, error = ''`,
-		meta.Source, meta.SourceURL, meta.SyncedAt, meta.ProviderCount, meta.ModelCount, "ok"); err != nil {
+		model_count = excluded.model_count, status = excluded.status, error = '',
+		usd_cny_rate = excluded.usd_cny_rate, fx_source = excluded.fx_source,
+		fx_synced_at = excluded.fx_synced_at, fx_error = excluded.fx_error`,
+		meta.Source, meta.SourceURL, meta.SyncedAt, meta.ProviderCount, meta.ModelCount, "ok",
+		meta.USDCNYRate, meta.FXSource, meta.FXSyncedAt, meta.FXError); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -118,6 +128,55 @@ func nullableFloat(v *float64) any {
 		return nil
 	}
 	return *v
+}
+
+func (s *Store) ListResolvedModelPrices(ctx context.Context, query string, limit, offset int) ([]ResolvedModelPrice, int64, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	query = strings.TrimSpace(strings.ToLower(query))
+	where := ""
+	args := []any{}
+	if query != "" {
+		like := "%" + escapeLike(query) + "%"
+		where = `WHERE lower(model) LIKE ? ESCAPE '\' OR lower(display_name) LIKE ? ESCAPE '\' OR lower(provider) LIKE ? ESCAPE '\'`
+		args = append(args, like, like, like)
+	}
+	var total int64
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM resolved_model_prices `+where, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	pageArgs := append(append([]any{}, args...), limit, offset)
+	rows, err := s.db.QueryContext(ctx, `SELECT model, provider, display_name, input_per_million, output_per_million,
+		cache_read_per_million, cache_write_per_million, currency, synced_at FROM resolved_model_prices `+where+`
+		ORDER BY model ASC, provider ASC LIMIT ? OFFSET ?`, pageArgs...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	out := []ResolvedModelPrice{}
+	for rows.Next() {
+		var item ResolvedModelPrice
+		if err := rows.Scan(&item.Model, &item.Provider, &item.DisplayName, &item.InputPerMillion, &item.OutputPerMillion,
+			&item.CacheReadPerMillion, &item.CacheWritePerMillion, &item.Currency, &item.SyncedAt); err != nil {
+			return nil, 0, err
+		}
+		out = append(out, item)
+	}
+	return out, total, rows.Err()
+}
+
+func escapeLike(value string) string {
+	value = strings.ReplaceAll(value, `\`, `\\`)
+	value = strings.ReplaceAll(value, `%`, `\%`)
+	value = strings.ReplaceAll(value, `_`, `\_`)
+	return value
 }
 
 func (s *Store) ListUnpricedModels(ctx context.Context, limit int) ([]string, error) {

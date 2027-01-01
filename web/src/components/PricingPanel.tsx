@@ -3,10 +3,12 @@ import { AlertTriangle, CheckCircle2, Clock, Coins, RefreshCw } from "lucide-rea
 import { api, type PricingStatus } from "../api";
 import { Spinner } from "./ui";
 import { errorMessage, formatDateTime, formatNumber } from "../utils";
+import { useCurrency } from "../currency";
 import { useToast } from "../toast";
 
-export function PricingPanel() {
+export function PricingPanel({ onSynced }: { onSynced?: () => void }) {
   const toast = useToast();
+  const { applyPricingStatus } = useCurrency();
   const [status, setStatus] = useState<PricingStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -18,6 +20,7 @@ export function PricingPanel() {
     try {
       const data = await api.get<PricingStatus>("/api/pricing");
       setStatus(data);
+      applyPricingStatus(data);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -36,6 +39,8 @@ export function PricingPanel() {
     try {
       const data = await api.post<PricingStatus>("/api/pricing/sync");
       setStatus(data);
+      applyPricingStatus(data);
+      onSynced?.();
       toast.success("模型参考价已同步");
     } catch (err) {
       toast.error(errorMessage(err));
@@ -70,7 +75,7 @@ export function PricingPanel() {
         </div>
       </div>
       <div className="pricing-hint">
-        参考价为 models.dev 提供的美元 / 百万 Token 基础费率；同名模型优先按上游通道名称匹配 provider，匹配不到时按固定优先级取价。
+        参考价为 models.dev 提供的美元 / 百万 Token 基础费率，界面默认按人民币换算显示，可在右上角切换美元。同名模型优先按上游通道名称匹配 provider，匹配不到时按固定优先级取价。
         费用按「未缓存输入 × 输入价 + 缓存读取 × 缓存读价 + 缓存写入 × 缓存写价 + 输出 × 输出价」估算，不处理上下文分档、分时电价或图片单价，
         也不代表实际账单。匹配不到参考价的模型按 0 计，不会猜测价格。
       </div>
@@ -104,6 +109,19 @@ export function PricingPanel() {
                 {failed ? "上次同步失败" : hasSync ? "正常" : "未同步"}
               </strong>
             </div>
+          </div>
+          <div className="pricing-fx-note">
+            <span>人民币换算：</span>
+            {status.usd_cny_rate > 0 ? (
+              <strong>1 USD = ¥{status.usd_cny_rate.toFixed(4)}</strong>
+            ) : (
+              <strong className="pricing-failed">汇率尚未获取，暂以美元显示</strong>
+            )}
+            {status.fx_source && <span>{status.fx_source}</span>}
+            {status.fx_synced_at > 0 && <span>更新于 {formatDateTime(status.fx_synced_at)}</span>}
+            {status.fx_error && (
+              <span className="pricing-failed">汇率更新失败：{status.fx_error}（保留上次汇率）</span>
+            )}
           </div>
           {failed && status.error && (
             <div className="notice notice-danger inline-error">

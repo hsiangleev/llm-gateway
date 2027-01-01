@@ -4784,3 +4784,89 @@ code,
     grid-template-columns: 1fr;
   }
 }
+
+.currency-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #fff;
+}
+
+.currency-toggle button {
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  color: var(--muted);
+  background: transparent;
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.currency-toggle button:hover {
+  color: var(--ink);
+}
+
+.currency-toggle button.active {
+  color: #fff;
+  background: var(--brand);
+}
+
+.pricing-fx-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 0 21px 14px;
+  color: #667085;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.pricing-fx-note strong {
+  color: #243246;
+}
+
+.pricing-fx-note strong.pricing-failed {
+  color: #b42318;
+}
+
+.pricing-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 0 1 320px;
+  min-width: 0;
+}
+
+.pricing-search > svg {
+  flex: 0 0 auto;
+  color: #8a97aa;
+}
+
+.pricing-search .text-input {
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+}
+
+.pricing-models-panel .panel-head {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.pricing-table td {
+  vertical-align: top;
+}
+
+@media (max-width: 640px) {
+  .pricing-search {
+    flex-basis: 100%;
+    width: 100%;
+  }
+}

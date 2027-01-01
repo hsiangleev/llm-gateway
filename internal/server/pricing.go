@@ -17,11 +17,12 @@ import (
 )
 
 const (
-	defaultPricingURL = "https://models.dev/api.json"
-	pricingSource     = "models.dev"
-	pricingMaxBody    = 64 << 20
-	pricingMaxAge     = 24 * time.Hour
-	pricingSyncEvery  = 6 * time.Hour
+	defaultPricingURL   = "https://models.dev/api.json"
+	defaultPricingFXURL = "https://api.frankfurter.app/latest?from=USD&to=CNY"
+	pricingSource       = "models.dev"
+	pricingMaxBody      = 64 << 20
+	pricingMaxAge       = 24 * time.Hour
+	pricingSyncEvery    = 6 * time.Hour
 )
 
 var defaultPricingProviders = []string{
@@ -102,18 +103,73 @@ func (s *Server) SyncPricing(ctx context.Context) error {
 		s.recordPricingError(err)
 		return err
 	}
+	existing, err := s.store.GetPricingMeta(ctx)
+	if err != nil {
+		s.recordPricingError(err)
+		return err
+	}
+	fxRate, fxSource, fxSyncedAt, fxError := 0.0, "", int64(0), ""
+	if existing != nil {
+		fxRate, fxSource, fxSyncedAt, fxError = existing.USDCNYRate, existing.FXSource, existing.FXSyncedAt, existing.FXError
+	}
+	if rate, source, fxErr := s.fetchUSDFXRate(ctx); fxErr != nil {
+		slog.Warn("fetch USD/CNY exchange rate failed", "error", fxErr)
+		fxError = fxErr.Error()
+	} else {
+		fxRate, fxSource, fxSyncedAt, fxError = rate, source, time.Now().UnixMilli(), ""
+	}
 	now := time.Now().UnixMilli()
 	meta := store.PricingMeta{
 		Source: pricingSource, SourceURL: s.pricingURL, SyncedAt: now,
 		ProviderCount: len(providers), ModelCount: len(resolved), Status: "ok",
+		USDCNYRate: fxRate, FXSource: fxSource, FXSyncedAt: fxSyncedAt, FXError: fxError,
 	}
 	if err := s.store.ReplacePricing(ctx, entries, resolved, meta); err != nil {
 		s.recordPricingError(err)
 		return err
 	}
 	slog.Info("model pricing synced", "source", pricingSource, "providers", len(providers),
-		"models", len(resolved), "entries", len(entries))
+		"models", len(resolved), "entries", len(entries), "usd_cny_rate", fxRate)
 	return nil
+}
+
+func (s *Server) fetchUSDFXRate(ctx context.Context) (float64, string, error) {
+	fxCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(fxCtx, http.MethodGet, s.pricingFXURL, nil)
+	if err != nil {
+		return 0, "", err
+	}
+	req.Header.Set("User-Agent", "llm-gateway/"+Version)
+	req.Header.Set("Accept", "application/json")
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return 0, "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return 0, "", fmt.Errorf("汇率接口返回 HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return 0, "", err
+	}
+	var payload struct {
+		Date  string             `json:"date"`
+		Rates map[string]float64 `json:"rates"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return 0, "", fmt.Errorf("解析汇率数据失败: %w", err)
+	}
+	rate := payload.Rates["CNY"]
+	if math.IsNaN(rate) || math.IsInf(rate, 0) || rate <= 0 || rate > 100 {
+		return 0, "", errors.New("汇率数据缺少有效的 USD/CNY 报价")
+	}
+	source := "frankfurter.app (ECB)"
+	if strings.TrimSpace(payload.Date) != "" {
+		source += ", " + strings.TrimSpace(payload.Date)
+	}
+	return rate, source, nil
 }
 
 func (s *Server) recordPricingError(err error) {
@@ -289,6 +345,14 @@ type pricingStatusResponse struct {
 	UnpricedModels []string `json:"unpriced_models"`
 }
 
+type pricingModelsResponse struct {
+	Items     []store.ResolvedModelPrice `json:"items"`
+	Total     int64                      `json:"total"`
+	Page      int                        `json:"page"`
+	PageSize  int                        `json:"page_size"`
+	PageCount int                        `json:"page_count"`
+}
+
 func (s *Server) pricingStatus(ctx context.Context) (*pricingStatusResponse, error) {
 	meta, err := s.store.GetPricingMeta(ctx)
 	if err != nil {
@@ -311,6 +375,32 @@ func (s *Server) handlePricingStatus(w http.ResponseWriter, r *http.Request, _ *
 		return
 	}
 	writeJSON(w, http.StatusOK, status)
+}
+
+func (s *Server) handlePricingModels(w http.ResponseWriter, r *http.Request, _ *store.Session) {
+	page := queryInt(r, "page", 1)
+	if page < 1 {
+		page = 1
+	}
+	pageSize := queryInt(r, "page_size", 50)
+	if pageSize < 1 {
+		pageSize = 50
+	}
+	if pageSize > 200 {
+		pageSize = 200
+	}
+	items, total, err := s.store.ListResolvedModelPrices(r.Context(), r.URL.Query().Get("q"), pageSize, (page-1)*pageSize)
+	if err != nil {
+		writeServerError(w, err)
+		return
+	}
+	pageCount := 0
+	if total > 0 {
+		pageCount = int((total + int64(pageSize) - 1) / int64(pageSize))
+	}
+	writeJSON(w, http.StatusOK, pricingModelsResponse{
+		Items: items, Total: total, Page: page, PageSize: pageSize, PageCount: pageCount,
+	})
 }
 
 func (s *Server) handlePricingSync(w http.ResponseWriter, r *http.Request, _ *store.Session) {

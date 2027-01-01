@@ -47,14 +47,6 @@ export function formatDuration(ms?: number | null): string {
   return `${Math.floor(ms / 60_000)} 分 ${Math.round((ms % 60_000) / 1000)} 秒`;
 }
 
-export function formatCostUSD(value?: number | null): string {
-  if (!value || value <= 0) return "$0";
-  if (value < 0.0001) return "<$0.0001";
-  if (value < 0.01) return `$${value.toFixed(5)}`;
-  if (value < 1) return `$${value.toFixed(4)}`;
-  return `$${value.toFixed(2)}`;
-}
-
 export function formatRemaining(expiresAt?: number | null, now = Date.now()): string {
   if (!expiresAt) return "—";
   const remaining = expiresAt - now;

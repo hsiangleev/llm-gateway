@@ -1,0 +1,4 @@
+ALTER TABLE pricing_meta ADD COLUMN usd_cny_rate REAL NOT NULL DEFAULT 0;
+ALTER TABLE pricing_meta ADD COLUMN fx_source TEXT NOT NULL DEFAULT '';
+ALTER TABLE pricing_meta ADD COLUMN fx_synced_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE pricing_meta ADD COLUMN fx_error TEXT NOT NULL DEFAULT '';

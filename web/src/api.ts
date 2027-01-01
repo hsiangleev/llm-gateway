@@ -139,6 +139,30 @@ export interface PricingStatus {
   error: string;
   currency: string;
   unpriced_models: string[];
+  usd_cny_rate: number;
+  fx_source: string;
+  fx_synced_at: number;
+  fx_error: string;
+}
+
+export interface ResolvedModelPrice {
+  model: string;
+  provider: string;
+  display_name: string;
+  input_per_million: number;
+  output_per_million: number;
+  cache_read_per_million: number;
+  cache_write_per_million: number;
+  currency: string;
+  synced_at: number;
+}
+
+export interface PricingModelsResponse {
+  items: ResolvedModelPrice[];
+  total: number;
+  page: number;
+  page_size: number;
+  page_count: number;
 }
 
 export interface StatSeries extends StatValues {

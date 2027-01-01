@@ -5,6 +5,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,6 +36,10 @@ func TestModelPricingSyncAndCostEstimate(t *testing.T) {
 			},
 		},
 	}
+	fxUpstream := newTestUpstream(t, func(w http.ResponseWriter, r *http.Request, _ []byte) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"base":"USD","date":"2026-12-31","rates":{"CNY":7.2}}`)
+	})
 	pricingUpstream := newTestUpstream(t, func(w http.ResponseWriter, r *http.Request, _ []byte) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(pricingBody)
@@ -49,6 +54,7 @@ func TestModelPricingSyncAndCostEstimate(t *testing.T) {
 	key := f.createAPIKey("cost-key")
 
 	f.server.pricingURL = pricingUpstream.server.URL
+	f.server.pricingFXURL = fxUpstream.server.URL
 	status, data, _ := f.do(http.MethodPost, "/api/pricing/sync", nil, "", nil)
 	if status != http.StatusOK {
 		t.Fatalf("pricing sync status %d: %s", status, data)
@@ -57,8 +63,25 @@ func TestModelPricingSyncAndCostEstimate(t *testing.T) {
 	if pricing.Source != "models.dev" || pricing.ProviderCount != 2 || pricing.ModelCount != 1 || pricing.Currency != "USD" || pricing.SyncedAt == 0 || pricing.Status != "ok" {
 		t.Fatalf("unexpected pricing status: %+v", pricing)
 	}
+	if math.Abs(pricing.USDCNYRate-7.2) > 1e-9 || !strings.Contains(pricing.FXSource, "frankfurter") || pricing.FXSyncedAt == 0 {
+		t.Fatalf("unexpected FX metadata: %+v", pricing.PricingMeta)
+	}
 	if len(pricing.UnpricedModels) != 0 {
 		t.Fatalf("expected no unpriced models before requests, got %+v", pricing.UnpricedModels)
+	}
+	status, data, _ = f.do(http.MethodGet, "/api/pricing/models?q=deepseek&page_size=10", nil, "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("pricing models status %d: %s", status, data)
+	}
+	models := decodeBody[pricingModelsResponse](t, data)
+	if models.Total != 1 || len(models.Items) != 1 || models.PageCount != 1 {
+		t.Fatalf("unexpected pricing models response: %+v", models)
+	}
+	price := models.Items[0]
+	if price.Model != "deepseek-v4-flash" || price.Provider != "opencode-go" || math.Abs(price.InputPerMillion-1.0) > 1e-9 ||
+		math.Abs(price.OutputPerMillion-4.0) > 1e-9 || math.Abs(price.CacheReadPerMillion-0.02) > 1e-9 ||
+		price.CacheWritePerMillion != 0 || price.Currency != "USD" {
+		t.Fatalf("unexpected resolved model price: %+v", price)
 	}
 
 	// Real gateway request: prompt 1000 (cached 400), completion 100.
@@ -136,6 +159,18 @@ func TestModelPricingSyncAndCostEstimate(t *testing.T) {
 		t.Fatalf("failed sync should preserve snapshot and record error: before=%+v after=%+v", pricing, after)
 	}
 	checkStatsCost("/api/stats?days=7", 0.002016)
+
+	// An FX failure must not wipe the last exchange rate when prices sync succeeds.
+	f.server.pricingURL = pricingUpstream.server.URL
+	f.server.pricingFXURL = broken.server.URL
+	status, data, _ = f.do(http.MethodPost, "/api/pricing/sync", nil, "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("pricing sync with broken FX status %d: %s", status, data)
+	}
+	after = decodeBody[pricingStatusResponse](t, data)
+	if math.Abs(after.USDCNYRate-7.2) > 1e-9 || after.FXError == "" || after.Status != "ok" {
+		t.Fatalf("FX failure should preserve rate and record fx_error: %+v", after)
+	}
 
 	// Unmatched models are reported without guessing a price.
 	unmatched := buildUsageBadgeZip(t, today, testSingleRouteRows(today, "unknown", 1, 100, 0, 10))

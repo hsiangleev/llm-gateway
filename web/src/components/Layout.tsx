@@ -1,6 +1,7 @@
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import {
   Clock,
+  Coins,
   Hexagon,
   KeyRound,
   LayoutDashboard,
@@ -12,6 +13,7 @@ import {
   Waypoints,
 } from "lucide-react";
 import { useAuth } from "../auth";
+import { useCurrency } from "../currency";
 import { formatDateTime } from "../utils";
 
 const navigation = [
@@ -21,6 +23,7 @@ const navigation = [
   { to: "/keys", label: "API Key", icon: KeyRound },
   { to: "/channels", label: "上游", icon: Server },
   { to: "/routes", label: "模型路由", icon: Waypoints },
+  { to: "/pricing", label: "模型价格", icon: Coins },
   { to: "/settings", label: "设置", icon: Settings },
 ];
 
@@ -30,6 +33,7 @@ const pageTitles: Array<[string, string]> = [
   ["/keys", "API Key"],
   ["/channels", "上游"],
   ["/routes", "模型路由"],
+  ["/pricing", "模型价格"],
   ["/settings", "设置"],
 ];
 
@@ -42,10 +46,15 @@ function currentTitle(pathname: string): string {
 
 export function Layout() {
   const { state } = useAuth();
+  const { currency, setCurrency, usdCnyRate, fxSource } = useCurrency();
   const location = useLocation();
   const title = currentTitle(location.pathname);
   const username = state?.username ?? "admin";
   const version = state?.version || "dev";
+  const fxTitle =
+    usdCnyRate > 0
+      ? `费用显示货币；当前汇率 1 USD = ¥${usdCnyRate.toFixed(4)}${fxSource ? `（${fxSource}）` : ""}`
+      : "费用显示货币；汇率尚未获取，暂以美元显示";
 
   return (
     <div className="app-shell">
@@ -98,6 +107,24 @@ export function Layout() {
             <div className="topbar-title">{title}</div>
           </div>
           <div className="topbar-right">
+            <div className="currency-toggle" role="group" aria-label="费用显示货币" title={fxTitle}>
+              <button
+                type="button"
+                className={currency === "CNY" ? "active" : ""}
+                aria-pressed={currency === "CNY"}
+                onClick={() => setCurrency("CNY")}
+              >
+                ¥ 人民币
+              </button>
+              <button
+                type="button"
+                className={currency === "USD" ? "active" : ""}
+                aria-pressed={currency === "USD"}
+                onClick={() => setCurrency("USD")}
+              >
+                $ 美元
+              </button>
+            </div>
             <div className="trust-chip" title="此浏览器在 TOTP、恢复码或通行密钥验证后 7 天内可免二次验证">
               <ShieldCheck size={15} />
               <span>设备信任至 {formatDateTime(state?.trust_expires_at)}</span>

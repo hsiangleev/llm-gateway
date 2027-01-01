@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { StatSeries } from "../api";
-import { cacheHitPercent, formatCostUSD, formatDayLabel, formatNumber, formatTokenCount } from "../utils";
+import { cacheHitPercent, formatDayLabel, formatNumber, formatTokenCount } from "../utils";
+import { useCurrency } from "../currency";
 
 type MetricKey = "tokens" | "requests" | "cache" | "cost";
 
@@ -88,7 +89,7 @@ function metricValue(metric: MetricKey, point: StatSeries): number | null {
   }
 }
 
-function formatMetric(metric: MetricKey, value: number): string {
+function formatMetric(metric: MetricKey, value: number, formatCost: (usd: number) => string): string {
   switch (metric) {
     case "tokens":
       return formatTokenCount(value);
@@ -97,7 +98,7 @@ function formatMetric(metric: MetricKey, value: number): string {
     case "cache":
       return `${value.toFixed(1)}%`;
     case "cost":
-      return formatCostUSD(value);
+      return formatCost(value);
   }
 }
 
@@ -108,6 +109,7 @@ function bucketLabel(day: string, granularity: string): string {
 }
 
 export function UsageTrendChart({ series, granularity }: { series: StatSeries[]; granularity: string }) {
+  const { formatCost } = useCurrency();
   const [visible, setVisible] = useState<Record<MetricKey, boolean>>({ tokens: true, requests: true, cache: true, cost: true });
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const plotW = CHART_WIDTH - PAD_LEFT - PAD_RIGHT;
@@ -286,7 +288,7 @@ export function UsageTrendChart({ series, granularity }: { series: StatSeries[];
                     <i style={{ background: metricMeta[metric].color }} />
                     {metricMeta[metric].label}
                   </span>
-                  <strong>{formatMetric(metric, value)}</strong>
+                  <strong>{formatMetric(metric, value, formatCost)}</strong>
                 </div>
               );
             })}
