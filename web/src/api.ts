@@ -157,6 +157,7 @@ export interface PricingTimeRule {
   start_date: string;
   end_date: string;
   holiday: boolean;
+  exclude_adjusted: boolean;
   multiplier: number;
   enabled: boolean;
   created_at: number;

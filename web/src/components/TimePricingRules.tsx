@@ -14,6 +14,7 @@ interface RuleForm {
   end: string;
   allDay: boolean;
   holiday: boolean;
+  excludeAdjusted: boolean;
   startDate: string;
   endDate: string;
   multiplier: string;
@@ -28,6 +29,7 @@ const emptyForm: RuleForm = {
   end: "08:30",
   allDay: false,
   holiday: false,
+  excludeAdjusted: false,
   startDate: "",
   endDate: "",
   multiplier: "0.5",
@@ -73,6 +75,7 @@ function ruleToForm(rule: PricingTimeRule): RuleForm {
     end: minutesToTime(rule.end_minute),
     allDay: rule.all_day ?? false,
     holiday: rule.holiday ?? false,
+    excludeAdjusted: rule.exclude_adjusted ?? false,
     startDate: rule.start_date ?? "",
     endDate: rule.end_date ?? "",
     multiplier: String(rule.multiplier),
@@ -179,6 +182,7 @@ export function TimePricingRules() {
       end_minute: endMinute ?? 0,
       all_day: form.allDay,
       holiday: form.holiday,
+      exclude_adjusted: form.excludeAdjusted,
       start_date: startDate,
       end_date: endDate,
       multiplier,
@@ -218,6 +222,7 @@ export function TimePricingRules() {
         end_minute: rule.end_minute,
         all_day: rule.all_day ?? false,
         holiday: rule.holiday ?? false,
+        exclude_adjusted: rule.exclude_adjusted ?? false,
         start_date: rule.start_date ?? "",
         end_date: rule.end_date ?? "",
         multiplier: rule.multiplier,
@@ -317,6 +322,7 @@ export function TimePricingRules() {
                   <td>
                     {rule.holiday ? "法定节假日" : weekdaysLabel(rule.weekdays)}
                     {rule.holiday && <div className="cell-sub">调休上班按工作日</div>}
+                    {!rule.holiday && rule.exclude_adjusted && <div className="cell-sub">调休上班按原星期</div>}
                     {!rule.holiday && (rule.start_date || rule.end_date) && (
                       <div className="cell-sub">{rule.start_date} ~ {rule.end_date}</div>
                     )}
@@ -496,6 +502,19 @@ export function TimePricingRules() {
                   <small>忽略具体时间段，所选日期/星期的 00:00–24:00 都生效。</small>
                 </div>
               </div>
+              {!form.holiday && (
+                <div className="checkbox-row">
+                  <Toggle
+                    checked={!form.excludeAdjusted}
+                    label="调休上班日按工作日"
+                    onChange={(next) => setForm({ ...form, excludeAdjusted: !next })}
+                  />
+                  <div>
+                    <strong>调休上班日按工作日</strong>
+                    <small>开启时调休上班的周六/周日算工作日、不命中周末规则；关闭后按原星期判断（按周六/周日算，会命中周末规则）。</small>
+                  </div>
+                </div>
+              )}
               <div className="checkbox-row">
                 <Toggle checked={form.enabled} label="启用分时规则" onChange={(next) => setForm({ ...form, enabled: next })} />
                 <div>

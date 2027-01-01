@@ -13,17 +13,18 @@ import (
 )
 
 type timeRulePayload struct {
-	Name        string  `json:"name"`
-	Model       string  `json:"model"`
-	Weekdays    int     `json:"weekdays"`
-	StartMinute int     `json:"start_minute"`
-	EndMinute   int     `json:"end_minute"`
-	AllDay      bool    `json:"all_day"`
-	StartDate   string  `json:"start_date"`
-	EndDate     string  `json:"end_date"`
-	Holiday     bool    `json:"holiday"`
-	Multiplier  float64 `json:"multiplier"`
-	Enabled     *bool   `json:"enabled"`
+	Name            string  `json:"name"`
+	Model           string  `json:"model"`
+	Weekdays        int     `json:"weekdays"`
+	StartMinute     int     `json:"start_minute"`
+	EndMinute       int     `json:"end_minute"`
+	AllDay          bool    `json:"all_day"`
+	StartDate       string  `json:"start_date"`
+	EndDate         string  `json:"end_date"`
+	Holiday         bool    `json:"holiday"`
+	ExcludeAdjusted bool    `json:"exclude_adjusted"`
+	Multiplier      float64 `json:"multiplier"`
+	Enabled         *bool   `json:"enabled"`
 }
 
 func normalizeTimeRule(payload timeRulePayload, existing *store.PricingTimeRule) (store.PricingTimeRule, error) {
@@ -100,6 +101,7 @@ func normalizeTimeRule(payload timeRulePayload, existing *store.PricingTimeRule)
 	rule.StartDate = startDate
 	rule.EndDate = endDate
 	rule.Holiday = payload.Holiday
+	rule.ExcludeAdjusted = payload.ExcludeAdjusted
 	rule.Multiplier = payload.Multiplier
 	rule.Enabled = enabled
 	return rule, nil

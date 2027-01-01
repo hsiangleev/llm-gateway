@@ -170,6 +170,20 @@ func TestPricingTimeRuleAPI(t *testing.T) {
 	if status != http.StatusCreated {
 		t.Fatalf("weekend rule overlapping nightly should be allowed, status %d: %s", status, data)
 	}
+	excludeAdjusted := map[string]any{
+		"name": "工作日排除调休", "model": "exclude-model", "weekdays": 62,
+		"all_day": true, "exclude_adjusted": true, "multiplier": 2, "enabled": true,
+	}
+	status, data = createRule(excludeAdjusted)
+	if status != http.StatusCreated {
+		t.Fatalf("exclude adjusted rule status %d: %s", status, data)
+	}
+	excludeRule := decodeBody[struct {
+		Rule store.PricingTimeRule `json:"rule"`
+	}](t, data).Rule
+	if !excludeRule.ExcludeAdjusted {
+		t.Fatalf("exclude_adjusted not persisted: %+v", excludeRule)
+	}
 	weekendNight := map[string]any{
 		"name": "周末夜间", "model": "deepseek-chat", "weekdays": 65,
 		"start_minute": 30, "end_minute": 510, "multiplier": 0.4, "enabled": true,

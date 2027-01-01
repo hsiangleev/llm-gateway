@@ -266,12 +266,14 @@ func TestPricingTimeRuleCost(t *testing.T) {
 		{Provider: "deepseek", Model: "night-model", DisplayName: "Night", InputPerMillion: 1, OutputPerMillion: 2},
 		{Provider: "deepseek", Model: "calendar-model", DisplayName: "Calendar", InputPerMillion: 1, OutputPerMillion: 2},
 		{Provider: "deepseek", Model: "workday-model", DisplayName: "Workday", InputPerMillion: 1, OutputPerMillion: 2},
+		{Provider: "deepseek", Model: "exclude-model", DisplayName: "Exclude", InputPerMillion: 1, OutputPerMillion: 2},
 	}
 	resolved := []ResolvedModelPrice{
 		{Model: "deepseek-chat", Provider: "deepseek", DisplayName: "DeepSeek", InputPerMillion: 1, OutputPerMillion: 2, CacheReadPerMillion: 0.5, CacheWritePerMillion: 0.25, Currency: "USD"},
 		{Model: "night-model", Provider: "deepseek", DisplayName: "Night", InputPerMillion: 1, OutputPerMillion: 2, CacheReadPerMillion: 0.5, CacheWritePerMillion: 0.25, Currency: "USD"},
 		{Model: "calendar-model", Provider: "deepseek", DisplayName: "Calendar", InputPerMillion: 1, OutputPerMillion: 2, Currency: "USD"},
 		{Model: "workday-model", Provider: "deepseek", DisplayName: "Workday", InputPerMillion: 1, OutputPerMillion: 2, Currency: "USD"},
+		{Model: "exclude-model", Provider: "deepseek", DisplayName: "Exclude", InputPerMillion: 1, OutputPerMillion: 2, Currency: "USD"},
 	}
 	if err := s.ReplacePricing(ctx, entries, resolved, PricingMeta{Source: "models.dev", ProviderCount: 1, ModelCount: 2, Status: "ok"}); err != nil {
 		t.Fatal(err)
@@ -462,6 +464,19 @@ func TestPricingTimeRuleCost(t *testing.T) {
 	// Saturday statutory holiday is not a weekend rule match -> base price.
 	checkDayCost("weekend-holiday", time.Date(2027, 10, 2, 12, 0, 0, 0, loc), "workday-model", 0.001)
 	checkDayCost("weekend-normal", time.Date(2027, 5, 9, 12, 0, 0, 0, loc), "workday-model", 0.0005)
+
+	// Excluding adjusted workdays: adjusted Saturday follows raw weekday -> weekend rule applies.
+	for _, rule := range []PricingTimeRule{
+		{Name: "工作日峰时", Model: "exclude-model", Weekdays: 62, AllDay: true, ExcludeAdjusted: true, Multiplier: 2, Enabled: true},
+		{Name: "周末闲时", Model: "exclude-model", Weekdays: 65, AllDay: true, ExcludeAdjusted: true, Multiplier: 0.5, Enabled: true},
+	} {
+		if _, err := s.CreatePricingTimeRule(ctx, rule); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkDayCost("exclude-adjusted-sat", time.Date(2027, 5, 8, 12, 0, 0, 0, loc), "exclude-model", 0.0005)
+	checkDayCost("exclude-normal-workday", time.Date(2027, 6, 10, 12, 0, 0, 0, loc), "exclude-model", 0.002)
+	checkDayCost("exclude-holiday", time.Date(2027, 6, 9, 12, 0, 0, 0, loc), "exclude-model", 0.001)
 }
 
 func TestLocalMinuteBackfill(t *testing.T) {
