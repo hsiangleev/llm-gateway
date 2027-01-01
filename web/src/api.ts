@@ -146,6 +146,19 @@ export interface PricingStatus {
   fx_error: string;
 }
 
+export interface PricingTimeRule {
+  id: number;
+  name: string;
+  model: string;
+  weekdays: number;
+  start_minute: number;
+  end_minute: number;
+  multiplier: number;
+  enabled: boolean;
+  created_at: number;
+  updated_at: number;
+}
+
 export interface ResolvedModelPrice {
   model: string;
   provider: string;

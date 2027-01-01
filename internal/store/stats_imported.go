@@ -34,13 +34,13 @@ func importedStatValues(requests, prompt, completion, total, cached, cacheWrite 
 	}
 }
 
-func (s *Store) importedTotals(ctx context.Context, fromMS, toMS int64) (StatValues, error) {
+func (s *Store) importedTotals(ctx context.Context, fromMS, toMS int64, rules []PricingTimeRule) (StatValues, error) {
 	var requests, prompt, completion, total, cached, cacheWrite int64
 	var cost float64
 	err := s.db.QueryRowContext(ctx, `SELECT
 		COALESCE(SUM(h.requests), 0), COALESCE(SUM(h.prompt_tokens), 0), COALESCE(SUM(h.completion_tokens), 0),
 		COALESCE(SUM(h.total_tokens), 0), COALESCE(SUM(h.cached_tokens), 0), COALESCE(SUM(h.cache_write_tokens), 0),
-		`+costExpression("h")+`
+		`+costExpression("h", "h.model", rules)+`
 		FROM usage_import_hourly h LEFT JOIN resolved_model_prices p ON p.model = h.model
 		WHERE h.bucket_ms >= ? AND h.bucket_ms <= ?`, fromMS, toMS).Scan(
 		&requests, &prompt, &completion, &total, &cached, &cacheWrite, &cost)
@@ -51,7 +51,7 @@ func (s *Store) importedTotals(ctx context.Context, fromMS, toMS int64) (StatVal
 }
 
 func (s *Store) scanImportedSeries(ctx context.Context, fromMS, toMS int64, granularity string,
-	index map[string]int, series []StatSeries) error {
+	index map[string]int, series []StatSeries, rules []PricingTimeRule) error {
 	add := func(key string, requests, prompt, completion, total, cached, cacheWrite int64, cost float64) {
 		idx, ok := index[key]
 		if !ok {
@@ -70,10 +70,7 @@ func (s *Store) scanImportedSeries(ctx context.Context, fromMS, toMS int64, gran
 	if granularity == StatsGranularityHour {
 		rows, err := s.db.QueryContext(ctx, `SELECT h.bucket_ms, h.requests, h.prompt_tokens, h.completion_tokens,
 			h.total_tokens, h.cached_tokens, h.cache_write_tokens,
-			(MAX(COALESCE(h.prompt_tokens, 0) - COALESCE(h.cached_tokens, 0), 0) * COALESCE(p.input_per_million, 0)
-			+ COALESCE(h.cached_tokens, 0) * COALESCE(p.cache_read_per_million, 0)
-			+ COALESCE(h.cache_write_tokens, 0) * COALESCE(p.cache_write_per_million, 0)
-			+ COALESCE(h.completion_tokens, 0) * COALESCE(p.output_per_million, 0)) / 1000000.0
+			`+costRowExpression("h", "h.model", rules)+`
 			FROM usage_import_hourly h LEFT JOIN resolved_model_prices p ON p.model = h.model
 			WHERE h.bucket_ms >= ? AND h.bucket_ms <= ?`, fromMS, toMS)
 		if err != nil {
@@ -97,7 +94,7 @@ func (s *Store) scanImportedSeries(ctx context.Context, fromMS, toMS int64, gran
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT `+groupExpr+`, SUM(h.requests), SUM(h.prompt_tokens),
 		SUM(h.completion_tokens), SUM(h.total_tokens), SUM(h.cached_tokens), SUM(h.cache_write_tokens),
-		`+costExpression("h")+`
+		`+costExpression("h", "h.model", rules)+`
 		FROM usage_import_hourly h LEFT JOIN resolved_model_prices p ON p.model = h.model
 		WHERE h.bucket_ms >= ? AND h.bucket_ms <= ? GROUP BY `+groupExpr, fromMS, toMS)
 	if err != nil {
@@ -116,10 +113,10 @@ func (s *Store) scanImportedSeries(ctx context.Context, fromMS, toMS int64, gran
 	return rows.Err()
 }
 
-func (s *Store) importedByModel(ctx context.Context, fromMS, toMS int64) ([]StatByModel, error) {
+func (s *Store) importedByModel(ctx context.Context, fromMS, toMS int64, rules []PricingTimeRule) ([]StatByModel, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT h.model, h.endpoint, SUM(h.requests), SUM(h.prompt_tokens),
 		SUM(h.completion_tokens), SUM(h.total_tokens), SUM(h.cached_tokens), SUM(h.cache_write_tokens),
-		`+costExpression("h")+`
+		`+costExpression("h", "h.model", rules)+`
 		FROM usage_import_hourly h LEFT JOIN resolved_model_prices p ON p.model = h.model
 		WHERE h.bucket_ms >= ? AND h.bucket_ms <= ? GROUP BY h.model, h.endpoint`, fromMS, toMS)
 	if err != nil {
@@ -163,10 +160,10 @@ func mergeImportedByModel(base []StatByModel, extra []StatByModel) []StatByModel
 	return base
 }
 
-func (s *Store) importedByEndpoint(ctx context.Context, fromMS, toMS int64) ([]StatByEndpoint, error) {
+func (s *Store) importedByEndpoint(ctx context.Context, fromMS, toMS int64, rules []PricingTimeRule) ([]StatByEndpoint, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT h.endpoint, SUM(h.requests), SUM(h.prompt_tokens),
 		SUM(h.completion_tokens), SUM(h.total_tokens), SUM(h.cached_tokens), SUM(h.cache_write_tokens),
-		`+costExpression("h")+`
+		`+costExpression("h", "h.model", rules)+`
 		FROM usage_import_hourly h LEFT JOIN resolved_model_prices p ON p.model = h.model
 		WHERE h.bucket_ms >= ? AND h.bucket_ms <= ? GROUP BY h.endpoint`, fromMS, toMS)
 	if err != nil {

@@ -47,6 +47,91 @@ func TestExplicitPricingProviderOverride(t *testing.T) {
 	}
 }
 
+func TestPricingTimeRuleAPI(t *testing.T) {
+	f := newTestFixture(t, nil)
+	_ = f.initialAdminSetup()
+
+	status, data, _ := f.do(http.MethodGet, "/api/pricing/time-rules", nil, "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("list time rules status %d: %s", status, data)
+	}
+	listed := decodeBody[struct {
+		Items    []store.PricingTimeRule `json:"items"`
+		Timezone string                  `json:"timezone"`
+	}](t, data)
+	if len(listed.Items) != 0 || listed.Timezone != "Asia/Shanghai" {
+		t.Fatalf("unexpected initial time rules: %+v", listed)
+	}
+
+	createRule := func(payload map[string]any) (int, []byte) {
+		body, _ := json.Marshal(payload)
+		status, data, _ := f.do(http.MethodPost, "/api/pricing/time-rules", body, "application/json", nil)
+		return status, data
+	}
+	base := map[string]any{
+		"name": "周一夜", "model": "night-model", "weekdays": 1 << 1,
+		"start_minute": 23 * 60, "end_minute": 60, "multiplier": 0.25, "enabled": true,
+	}
+	status, data = createRule(base)
+	if status != http.StatusCreated {
+		t.Fatalf("create time rule status %d: %s", status, data)
+	}
+	created := decodeBody[struct {
+		Rule store.PricingTimeRule `json:"rule"`
+	}](t, data).Rule
+	if created.ID == 0 || created.Name != "周一夜" || created.Model != "night-model" || created.StartMinute != 1380 || created.EndMinute != 60 || created.Multiplier != 0.25 {
+		t.Fatalf("unexpected created rule: %+v", created)
+	}
+
+	invalid := map[string]any{
+		"name": "无效", "model": "deepseek-chat", "weekdays": 127,
+		"start_minute": 600, "end_minute": 600, "multiplier": 0.5, "enabled": true,
+	}
+	status, data = createRule(invalid)
+	if status != http.StatusBadRequest || testErrorCode(t, data) != "invalid_time_rule" {
+		t.Fatalf("same start/end status=%d body=%s", status, data)
+	}
+	overlap := map[string]any{
+		"name": "重叠", "model": "night-model", "weekdays": 1 << 1,
+		"start_minute": 23*60 + 30, "end_minute": 30, "multiplier": 0.5, "enabled": true,
+	}
+	status, data = createRule(overlap)
+	if status != http.StatusBadRequest || testErrorCode(t, data) != "time_rule_overlap" {
+		t.Fatalf("overlap status=%d body=%s", status, data)
+	}
+	nextDay := map[string]any{
+		"name": "周二上午", "model": "night-model", "weekdays": 1 << 2,
+		"start_minute": 9 * 60, "end_minute": 10 * 60, "multiplier": 0.5, "enabled": true,
+	}
+	status, data = createRule(nextDay)
+	if status != http.StatusCreated {
+		t.Fatalf("non-overlapping rule status %d: %s", status, data)
+	}
+
+	updateBody, _ := json.Marshal(map[string]any{
+		"name": "周一夜 5 折", "model": "night-model", "weekdays": 1 << 1,
+		"start_minute": 23 * 60, "end_minute": 60, "multiplier": 0.5, "enabled": false,
+	})
+	status, data, _ = f.do(http.MethodPatch, fmt.Sprintf("/api/pricing/time-rules/%d", created.ID), updateBody, "application/json", nil)
+	if status != http.StatusOK {
+		t.Fatalf("update time rule status %d: %s", status, data)
+	}
+	updated := decodeBody[struct {
+		Rule store.PricingTimeRule `json:"rule"`
+	}](t, data).Rule
+	if updated.Name != "周一夜 5 折" || updated.Multiplier != 0.5 || updated.Enabled {
+		t.Fatalf("unexpected updated rule: %+v", updated)
+	}
+	status, _, _ = f.do(http.MethodDelete, fmt.Sprintf("/api/pricing/time-rules/%d", created.ID), nil, "", nil)
+	if status != http.StatusNoContent {
+		t.Fatalf("delete time rule status %d", status)
+	}
+	status, _, _ = f.do(http.MethodDelete, fmt.Sprintf("/api/pricing/time-rules/%d", created.ID), nil, "", nil)
+	if status != http.StatusNotFound {
+		t.Fatalf("second delete status %d", status)
+	}
+}
+
 func TestModelPricingSyncAndCostEstimate(t *testing.T) {
 	f := newTestFixture(t, nil)
 	_ = f.initialAdminSetup()

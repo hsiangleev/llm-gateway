@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight, Coins, Search } from "lucide-react";
 import { api, type PricingModelsResponse } from "../api";
 import { PricingPanel } from "../components/PricingPanel";
+import { TimePricingRules } from "../components/TimePricingRules";
 import { EmptyState, LoadingBlock, PageHeader } from "../components/ui";
 import { errorMessage, formatNumber } from "../utils";
 import { useCurrency } from "../currency";
@@ -58,10 +59,12 @@ export function PricingPage() {
     <div className="page">
       <PageHeader
         title="模型价格"
-        description="自动同步 models.dev 参考价，查看各模型的输入、缓存与输出单价；默认按人民币显示，可在右上角切换美元。"
+        description="自动同步 models.dev 参考价，查看各模型的输入、缓存与输出单价；可配置分时价格规则，默认按人民币显示，可在右上角切换美元。"
       />
 
       <PricingPanel onSynced={() => setReloadKey((value) => value + 1)} />
+
+      <TimePricingRules />
 
       <section className="panel pricing-models-panel">
         <div className="panel-head">

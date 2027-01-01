@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"math"
 	"path/filepath"
 	"testing"
 	"time"
@@ -246,6 +247,155 @@ func TestRequestLogsAndStats(t *testing.T) {
 	}
 	if len(stats.ByKey) != 0 || stats.Totals.Requests != 1 || stats.Totals.TotalTokens != 120 {
 		t.Fatalf("deleted key should be excluded from by-key stats while totals remain: %+v", stats)
+	}
+}
+
+func TestPricingTimeRuleCost(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	loc, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := s.CreateAPIKey(ctx, "time-key", "time-hash", "enc", "sk-time")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := []ModelPrice{
+		{Provider: "deepseek", Model: "deepseek-chat", DisplayName: "DeepSeek", InputPerMillion: 1, OutputPerMillion: 2},
+		{Provider: "deepseek", Model: "night-model", DisplayName: "Night", InputPerMillion: 1, OutputPerMillion: 2},
+	}
+	resolved := []ResolvedModelPrice{
+		{Model: "deepseek-chat", Provider: "deepseek", DisplayName: "DeepSeek", InputPerMillion: 1, OutputPerMillion: 2, CacheReadPerMillion: 0.5, CacheWritePerMillion: 0.25, Currency: "USD"},
+		{Model: "night-model", Provider: "deepseek", DisplayName: "Night", InputPerMillion: 1, OutputPerMillion: 2, CacheReadPerMillion: 0.5, CacheWritePerMillion: 0.25, Currency: "USD"},
+	}
+	if err := s.ReplacePricing(ctx, entries, resolved, PricingMeta{Source: "models.dev", ProviderCount: 1, ModelCount: 2, Status: "ok"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreatePricingTimeRule(ctx, PricingTimeRule{
+		Name: "闲时", Model: "deepseek-chat", Weekdays: 127, StartMinute: 30, EndMinute: 510, Multiplier: 0.5, Enabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreatePricingTimeRule(ctx, PricingTimeRule{
+		Name: "周一夜", Model: "night-model", Weekdays: 1 << 1, StartMinute: 23 * 60, EndMinute: 60, Multiplier: 0.25, Enabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	addRequest := func(id string, start time.Time, model string, prompt, completion int64) {
+		t.Helper()
+		if err := s.StartRequest(ctx, id, start, key, "chat.completions", 0, "127.0.0.1"); err != nil {
+			t.Fatal(err)
+		}
+		zero := int64(0)
+		log := &RequestLog{RequestID: id, ExternalModel: model, Capability: CapabilityChat, Status: "success", StatusCode: 200,
+			PromptTokens: &prompt, CompletionTokens: &completion, CachedTokens: &zero, CacheWriteTokens: &zero, ImageCount: &zero}
+		if err := s.FinishRequest(ctx, log); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 01:00 local is inside 00:30-08:30; tokens: 800*1 + 200*0.5 + 100*0.25 + 100*2 = 1125 -> 0.001125 * 0.5.
+	offpeak := time.Date(2027, 1, 1, 1, 0, 0, 0, loc)
+	if err := s.StartRequest(ctx, "req-off", offpeak, key, "chat.completions", 0, "127.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	offPrompt, offCompletion, offCached, offWrite, zero := int64(1000), int64(100), int64(200), int64(100), int64(0)
+	if err := s.FinishRequest(ctx, &RequestLog{RequestID: "req-off", ExternalModel: "deepseek-chat", Capability: CapabilityChat,
+		Status: "success", StatusCode: 200, PromptTokens: &offPrompt, CompletionTokens: &offCompletion,
+		CachedTokens: &offCached, CacheWriteTokens: &offWrite, ImageCount: &zero}); err != nil {
+		t.Fatal(err)
+	}
+	// 12:00 local is outside the rule.
+	peak := time.Date(2027, 1, 1, 12, 0, 0, 0, loc)
+	if err := s.StartRequest(ctx, "req-peak", peak, key, "chat.completions", 0, "127.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	peakPrompt, peakCompletion, peakCached, peakWrite := int64(1000), int64(100), int64(200), int64(100)
+	if err := s.FinishRequest(ctx, &RequestLog{RequestID: "req-peak", ExternalModel: "deepseek-chat", Capability: CapabilityChat,
+		Status: "success", StatusCode: 200, PromptTokens: &peakPrompt, CompletionTokens: &peakCompletion,
+		CachedTokens: &peakCached, CacheWriteTokens: &peakWrite, ImageCount: &zero}); err != nil {
+		t.Fatal(err)
+	}
+	// Monday 23:00-01:00 rule must cover Tuesday 00:30 (previous day is Monday).
+	tuesdayEarly := time.Date(2027, 1, 5, 0, 30, 0, 0, loc)
+	addRequest("req-night", tuesdayEarly, "night-model", 1000, 0)
+
+	stats, err := s.GetStats(ctx, offpeak.Add(-time.Hour).UnixMilli(), peak.Add(time.Hour).UnixMilli(), []string{"2027-01-01"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := 0.0005625 + 0.001125
+	if math.Abs(stats.Totals.EstimatedCostUSD-want) > 1e-9 {
+		t.Fatalf("request total cost = %.9f, want %.9f", stats.Totals.EstimatedCostUSD, want)
+	}
+	if len(stats.ByModel) != 1 || math.Abs(stats.ByModel[0].EstimatedCostUSD-want) > 1e-9 {
+		t.Fatalf("request by-model cost = %+v, want %.9f", stats.ByModel, want)
+	}
+	nightStats, err := s.GetStats(ctx, tuesdayEarly.Add(-time.Hour).UnixMilli(), tuesdayEarly.Add(time.Hour).UnixMilli(), []string{"2027-01-05"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if math.Abs(nightStats.Totals.EstimatedCostUSD-0.00025) > 1e-9 {
+		t.Fatalf("overnight rule cost = %.9f, want 0.00025", nightStats.Totals.EstimatedCostUSD)
+	}
+
+	// Imported hourly buckets use the bucket midpoint (01:30) and the same rule.
+	bucketMS := time.Date(2027, 1, 1, 1, 0, 0, 0, loc).UnixMilli()
+	if _, err := s.CreateUsageImport(ctx, UsageImport{Format: "usage-badge", Filename: "time.zip", SourceHash: "time-import",
+		ImportedAt: time.Now().UnixMilli(), StartDay: "2027-01-01", EndDay: "2027-01-01"},
+		[]UsageImportBucket{{BucketMS: bucketMS, Day: "2027-01-01", Endpoint: "chat.completions", Model: "deepseek-chat",
+			Requests: 1, PromptTokens: 1000, CompletionTokens: 100, TotalTokens: 1100, CachedTokens: 200, CacheWriteTokens: 100}},
+		map[string]int64{"2027-01-01": 1}); err != nil {
+		t.Fatal(err)
+	}
+	stats, err = s.GetStats(ctx, offpeak.Add(-time.Hour).UnixMilli(), peak.Add(time.Hour).UnixMilli(), []string{"2027-01-01"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if math.Abs(stats.Imported.EstimatedCostUSD-0.0005625) > 1e-9 {
+		t.Fatalf("imported time-rule cost = %.9f, want 0.0005625", stats.Imported.EstimatedCostUSD)
+	}
+	if math.Abs(stats.Totals.EstimatedCostUSD-(want+0.0005625)) > 1e-9 {
+		t.Fatalf("combined cost = %.9f, want %.9f", stats.Totals.EstimatedCostUSD, want+0.0005625)
+	}
+}
+
+func TestLocalMinuteBackfill(t *testing.T) {
+	loc, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "test.db")
+	s, err := Open(path, loc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	key, err := s.CreateAPIKey(ctx, "bf", "bf-hash", "enc", "sk-bf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2027, 1, 1, 1, 30, 0, 0, loc)
+	if err := s.StartRequest(ctx, "req_bf", start, key, "chat.completions", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE requests SET local_minute_of_week = -1 WHERE request_id = 'req_bf'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(path, loc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var minute int
+	if err := s.db.QueryRowContext(ctx, `SELECT local_minute_of_week FROM requests WHERE request_id = 'req_bf'`).Scan(&minute); err != nil {
+		t.Fatal(err)
+	}
+	if want := localMinuteOfWeek(start.UnixMilli(), loc); minute != want {
+		t.Fatalf("backfilled local_minute_of_week = %d, want %d", minute, want)
 	}
 }
 

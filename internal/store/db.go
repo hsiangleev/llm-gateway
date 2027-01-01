@@ -59,6 +59,10 @@ func Open(path string, loc *time.Location) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	if err := s.backfillLocalMinutes(context.Background()); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	if err := s.recoverPending(); err != nil {
 		_ = db.Close()
 		return nil, err

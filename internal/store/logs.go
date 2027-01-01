@@ -58,9 +58,10 @@ type AttemptLog struct {
 
 func (s *Store) StartRequest(ctx context.Context, requestID string, created time.Time, key *APIKey, endpoint string, requestBytes int64, clientIP string) error {
 	createdMS := created.UnixMilli()
-	_, err := s.db.ExecContext(ctx, `INSERT INTO requests(created_at, usage_day, request_id, api_key_id, key_name, endpoint, status, client_ip, request_bytes)
-		VALUES(?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
-		createdMS, s.usageDay(created), requestID, key.ID, key.Name, endpoint, clientIP, requestBytes)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO requests(created_at, usage_day, request_id, api_key_id, key_name, endpoint, status, client_ip, request_bytes, local_minute_of_week)
+		VALUES(?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
+		createdMS, s.usageDay(created), requestID, key.ID, key.Name, endpoint, clientIP, requestBytes,
+		localMinuteOfWeek(createdMS, s.loc))
 	return err
 }
 

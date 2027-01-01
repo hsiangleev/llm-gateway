@@ -64,15 +64,7 @@ type StatsResult struct {
 	ByEndpoint  []StatByEndpoint `json:"by_endpoint"`
 }
 
-func costExpression(alias string) string {
-	return fmt.Sprintf(`COALESCE(SUM(
-		(MAX(COALESCE(%[1]s.prompt_tokens, 0) - COALESCE(%[1]s.cached_tokens, 0), 0) * COALESCE(p.input_per_million, 0)
-		+ COALESCE(%[1]s.cached_tokens, 0) * COALESCE(p.cache_read_per_million, 0)
-		+ COALESCE(%[1]s.cache_write_tokens, 0) * COALESCE(p.cache_write_per_million, 0)
-		+ COALESCE(%[1]s.completion_tokens, 0) * COALESCE(p.output_per_million, 0)) / 1000000.0), 0)`, alias)
-}
-
-func statValueSelect(alias string) string {
+func statValueSelect(alias, modelExpr string, rules []PricingTimeRule) string {
 	return fmt.Sprintf(`COUNT(*),
 	COALESCE(SUM(CASE WHEN %[1]s.status = 'success' THEN 1 ELSE 0 END), 0),
 	COALESCE(SUM(CASE WHEN %[1]s.status IN ('error', 'canceled') THEN 1 ELSE 0 END), 0),
@@ -84,7 +76,7 @@ func statValueSelect(alias string) string {
 	COALESCE(SUM(COALESCE(%[1]s.image_count, 0)), 0),
 	COALESCE(SUM(COALESCE(%[1]s.first_token_ms, 0)), 0),
 	COALESCE(SUM(CASE WHEN %[1]s.first_token_ms IS NOT NULL THEN 1 ELSE 0 END), 0),
-	%[2]s`, alias, costExpression(alias))
+	%[2]s`, alias, costExpression(alias, modelExpr, rules))
 }
 
 func statScanDest(v *StatValues) []any {
@@ -127,7 +119,11 @@ func (s *Store) GetStats(ctx context.Context, fromMS, toMS int64, days []string)
 // assigned in the configured gateway timezone so DST and non-UTC offsets stay
 // consistent with usage_day.
 func (s *Store) GetStatsSeries(ctx context.Context, fromMS, toMS int64, keys []string, granularity string) (*StatsResult, error) {
-	series, err := s.buildStatSeries(ctx, fromMS, toMS, keys, granularity)
+	rules, err := s.ListEnabledPricingTimeRules(ctx)
+	if err != nil {
+		return nil, err
+	}
+	series, err := s.buildStatSeries(ctx, fromMS, toMS, keys, granularity, rules)
 	if err != nil {
 		return nil, err
 	}
@@ -136,18 +132,18 @@ func (s *Store) GetStatsSeries(ctx context.Context, fromMS, toMS int64, keys []s
 		Series: series, ByKey: []StatByKey{}, ByModel: []StatByModel{}, ByEndpoint: []StatByEndpoint{},
 	}
 	baseWhere := `WHERE r.created_at >= ? AND r.created_at <= ? AND r.status <> 'pending'`
-	if err := s.db.QueryRowContext(ctx, `SELECT `+statValueSelect("r")+` FROM requests r
+	if err := s.db.QueryRowContext(ctx, `SELECT `+statValueSelect("r", "r.external_model", rules)+` FROM requests r
 		LEFT JOIN resolved_model_prices p ON p.model = r.external_model `+baseWhere, fromMS, toMS).Scan(
 		statScanDest(&res.Totals)...); err != nil {
 		return nil, err
 	}
-	imported, err := s.importedTotals(ctx, fromMS, toMS)
+	imported, err := s.importedTotals(ctx, fromMS, toMS, rules)
 	if err != nil {
 		return nil, err
 	}
 	res.Imported = imported
 	addStatValues(&res.Totals, imported)
-	if err := scanStatsGroup(ctx, s, `SELECT r.api_key_id, k.name, `+statValueSelect("r")+`
+	if err := scanStatsGroup(ctx, s, `SELECT r.api_key_id, k.name, `+statValueSelect("r", "r.external_model", rules)+`
 		FROM requests r JOIN api_keys k ON k.id = r.api_key_id
 		LEFT JOIN resolved_model_prices p ON p.model = r.external_model `+baseWhere+`
 		GROUP BY r.api_key_id, k.name ORDER BY COUNT(*) DESC, r.api_key_id ASC`, fromMS, toMS,
@@ -164,7 +160,7 @@ func (s *Store) GetStatsSeries(ctx context.Context, fromMS, toMS int64, keys []s
 		}); err != nil {
 		return nil, err
 	}
-	if err := scanStatsGroup(ctx, s, `SELECT r.external_model, r.endpoint, `+statValueSelect("r")+`
+	if err := scanStatsGroup(ctx, s, `SELECT r.external_model, r.endpoint, `+statValueSelect("r", "r.external_model", rules)+`
 		FROM requests r LEFT JOIN resolved_model_prices p ON p.model = r.external_model `+baseWhere+`
 		AND r.external_model <> '' GROUP BY r.external_model, r.endpoint
 		ORDER BY COUNT(*) DESC, r.external_model ASC`, fromMS, toMS,
@@ -180,12 +176,12 @@ func (s *Store) GetStatsSeries(ctx context.Context, fromMS, toMS int64, keys []s
 		}); err != nil {
 		return nil, err
 	}
-	if importedModels, err := s.importedByModel(ctx, fromMS, toMS); err != nil {
+	if importedModels, err := s.importedByModel(ctx, fromMS, toMS, rules); err != nil {
 		return nil, err
 	} else {
 		res.ByModel = mergeImportedByModel(res.ByModel, importedModels)
 	}
-	if err := scanStatsGroup(ctx, s, `SELECT r.endpoint, `+statValueSelect("r")+`
+	if err := scanStatsGroup(ctx, s, `SELECT r.endpoint, `+statValueSelect("r", "r.external_model", rules)+`
 		FROM requests r LEFT JOIN resolved_model_prices p ON p.model = r.external_model `+baseWhere+`
 		GROUP BY r.endpoint ORDER BY COUNT(*) DESC`, fromMS, toMS,
 		func(rows *sql.Rows) error {
@@ -200,7 +196,7 @@ func (s *Store) GetStatsSeries(ctx context.Context, fromMS, toMS int64, keys []s
 		}); err != nil {
 		return nil, err
 	}
-	if importedEndpoints, err := s.importedByEndpoint(ctx, fromMS, toMS); err != nil {
+	if importedEndpoints, err := s.importedByEndpoint(ctx, fromMS, toMS, rules); err != nil {
 		return nil, err
 	} else {
 		res.ByEndpoint = mergeImportedByEndpoint(res.ByEndpoint, importedEndpoints)
@@ -209,7 +205,7 @@ func (s *Store) GetStatsSeries(ctx context.Context, fromMS, toMS int64, keys []s
 	return res, nil
 }
 
-func (s *Store) buildStatSeries(ctx context.Context, fromMS, toMS int64, keys []string, granularity string) ([]StatSeries, error) {
+func (s *Store) buildStatSeries(ctx context.Context, fromMS, toMS int64, keys []string, granularity string, rules []PricingTimeRule) ([]StatSeries, error) {
 	series := make([]StatSeries, 0, len(keys))
 	index := make(map[string]int, len(keys))
 	for _, key := range keys {
@@ -221,19 +217,19 @@ func (s *Store) buildStatSeries(ctx context.Context, fromMS, toMS int64, keys []
 	}
 	switch granularity {
 	case StatsGranularityHour:
-		if err := s.scanHourlySeries(ctx, fromMS, toMS, index, series); err != nil {
+		if err := s.scanHourlySeries(ctx, fromMS, toMS, index, series, rules); err != nil {
 			return nil, err
 		}
 	case StatsGranularityMonth:
-		if err := s.scanGroupedSeries(ctx, fromMS, toMS, `substr(r.usage_day, 1, 7)`, index, series); err != nil {
+		if err := s.scanGroupedSeries(ctx, fromMS, toMS, `substr(r.usage_day, 1, 7)`, index, series, rules); err != nil {
 			return nil, err
 		}
 	default:
-		if err := s.scanGroupedSeries(ctx, fromMS, toMS, `r.usage_day`, index, series); err != nil {
+		if err := s.scanGroupedSeries(ctx, fromMS, toMS, `r.usage_day`, index, series, rules); err != nil {
 			return nil, err
 		}
 	}
-	if err := s.scanImportedSeries(ctx, fromMS, toMS, granularity, index, series); err != nil {
+	if err := s.scanImportedSeries(ctx, fromMS, toMS, granularity, index, series, rules); err != nil {
 		return nil, err
 	}
 	for i := range series {
@@ -243,9 +239,9 @@ func (s *Store) buildStatSeries(ctx context.Context, fromMS, toMS int64, keys []
 }
 
 func (s *Store) scanGroupedSeries(ctx context.Context, fromMS, toMS int64, groupExpr string,
-	index map[string]int, series []StatSeries) error {
+	index map[string]int, series []StatSeries, rules []PricingTimeRule) error {
 	baseWhere := `WHERE r.created_at >= ? AND r.created_at <= ? AND r.status <> 'pending'`
-	return scanStatsGroup(ctx, s, `SELECT `+groupExpr+`, `+statValueSelect("r")+`
+	return scanStatsGroup(ctx, s, `SELECT `+groupExpr+`, `+statValueSelect("r", "r.external_model", rules)+`
 		FROM requests r LEFT JOIN resolved_model_prices p ON p.model = r.external_model `+baseWhere+` GROUP BY `+groupExpr,
 		fromMS, toMS, func(rows *sql.Rows) error {
 			var key string
@@ -261,13 +257,10 @@ func (s *Store) scanGroupedSeries(ctx context.Context, fromMS, toMS int64, group
 		})
 }
 
-func (s *Store) scanHourlySeries(ctx context.Context, fromMS, toMS int64, index map[string]int, series []StatSeries) error {
+func (s *Store) scanHourlySeries(ctx context.Context, fromMS, toMS int64, index map[string]int, series []StatSeries, rules []PricingTimeRule) error {
 	rows, err := s.db.QueryContext(ctx, `SELECT r.created_at, r.status, r.prompt_tokens, r.completion_tokens,
 		r.total_tokens, r.cached_tokens, r.cache_write_tokens, r.image_count, r.first_token_ms,
-		(MAX(COALESCE(r.prompt_tokens, 0) - COALESCE(r.cached_tokens, 0), 0) * COALESCE(p.input_per_million, 0)
-		+ COALESCE(r.cached_tokens, 0) * COALESCE(p.cache_read_per_million, 0)
-		+ COALESCE(r.cache_write_tokens, 0) * COALESCE(p.cache_write_per_million, 0)
-		+ COALESCE(r.completion_tokens, 0) * COALESCE(p.output_per_million, 0)) / 1000000.0
+		`+costRowExpression("r", "r.external_model", rules)+`
 		FROM requests r LEFT JOIN resolved_model_prices p ON p.model = r.external_model
 		WHERE r.created_at >= ? AND r.created_at <= ? AND r.status <> 'pending'`, fromMS, toMS)
 	if err != nil {
@@ -319,7 +312,11 @@ func addNullableStatValue(dst *int64, value sql.NullInt64) {
 // GetCalendarSeries returns one bucket per supplied date key without computing
 // totals and breakdowns that the yearly heatmap does not use.
 func (s *Store) GetCalendarSeries(ctx context.Context, fromMS, toMS int64, days []string) ([]StatSeries, error) {
-	return s.buildStatSeries(ctx, fromMS, toMS, days, StatsGranularityDay)
+	rules, err := s.ListEnabledPricingTimeRules(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.buildStatSeries(ctx, fromMS, toMS, days, StatsGranularityDay, rules)
 }
 
 // ListStatsYears returns the calendar years that have completed requests or
