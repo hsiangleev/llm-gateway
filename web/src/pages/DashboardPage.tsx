@@ -33,6 +33,7 @@ const ranges = [
   { value: 7, label: "近 7 天" },
   { value: 30, label: "近 30 天" },
   { value: 90, label: "近 90 天" },
+  { value: 366, label: "最近一年" },
   { value: 365, label: "按年" },
 ];
 
@@ -51,6 +52,7 @@ function emptyTotals() {
 }
 
 function trendSubtitle(days: number, granularity: string, year: number): string {
+  if (days === 366) return "最近一年按天 · 各指标独立缩放";
   if (granularity === "hour") return "今日按小时 · 各指标独立缩放";
   if (granularity === "month") return `${year} 年按月 · 各指标独立缩放`;
   return `近 ${days} 天按天 · 各指标独立缩放`;
@@ -77,9 +79,15 @@ export function DashboardPage() {
     else setLoading(true);
     setError("");
     try {
-      const query = new URLSearchParams({ days: String(selectedDays) });
-      if (selectedDays === 365) query.set("year", String(selectedYear));
-      const data = await api.get<StatsResult>(`/api/stats?${query.toString()}`);
+      let path = "";
+      if (selectedDays === 366) {
+        path = "/api/stats?range=recent";
+      } else {
+        const query = new URLSearchParams({ days: String(selectedDays) });
+        if (selectedDays === 365) query.set("year", String(selectedYear));
+        path = `/api/stats?${query.toString()}`;
+      }
+      const data = await api.get<StatsResult>(path);
       setStats(data);
     } catch (err) {
       setError(errorMessage(err));

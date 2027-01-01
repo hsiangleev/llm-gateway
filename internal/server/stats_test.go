@@ -67,6 +67,20 @@ func TestStatsPeriodSelection(t *testing.T) {
 		t.Fatalf("unexpected yearly monthly series: %+v", yearStats)
 	}
 	previousYear := now.Year() - 1
+	status, data, _ = f.do(http.MethodGet, "/api/stats?range=recent", nil, "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("recent stats status %d: %s", status, data)
+	}
+	recentStats := decodeBody[store.StatsResult](t, data)
+	if recentStats.Granularity != store.StatsGranularityDay || len(recentStats.Series) != 365 ||
+		recentStats.Series[0].Day != today.AddDate(0, 0, -364).Format("2006-01-02") ||
+		recentStats.Series[364].Day != todayLabel ||
+		recentStats.FromMS != today.AddDate(0, 0, -364).UnixMilli() {
+		t.Fatalf("unexpected recent-year daily series: %+v", recentStats)
+	}
+	if status, data, _ = f.do(http.MethodGet, "/api/stats?range=bogus", nil, "", nil); status != http.StatusBadRequest || testErrorCode(t, data) != "invalid_range" {
+		t.Fatalf("recent stats invalid range: status=%d body=%s", status, data)
+	}
 	status, data, _ = f.do(http.MethodGet, fmt.Sprintf("/api/stats?days=365&year=%d", previousYear), nil, "", nil)
 	if status != http.StatusOK {
 		t.Fatalf("previous year stats status %d: %s", status, data)
