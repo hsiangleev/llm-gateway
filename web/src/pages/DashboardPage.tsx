@@ -299,7 +299,7 @@ export function DashboardPage() {
               <div className="stat-icon amber"><Image size={19} /></div>
               <div className="stat-label">图片输出</div>
               <div className="stat-value">{formatNumber(totals.images)}</div>
-              <div className="stat-foot">按上游返回的图片条数统计</div>
+              <div className="stat-foot">按上游返回条数</div>
             </div>
             <div className="stat-card">
               <div className="stat-icon green"><Coins size={19} /></div>
@@ -307,7 +307,7 @@ export function DashboardPage() {
               <div className="stat-value" title={totals.estimated_cost_usd > 0 ? formatCost(totals.estimated_cost_usd, true) : undefined}>
                 {formatCost(totals.estimated_cost_usd)}
               </div>
-              <div className="stat-foot">按 models.dev 参考价估算 · 非实际账单</div>
+              <div className="stat-foot" title="按 models.dev 参考价估算，不代表实际账单">参考价估算 · 非账单</div>
             </div>
             <div className="stat-card">
               <div className="stat-icon violet"><Timer size={19} /></div>
@@ -315,7 +315,7 @@ export function DashboardPage() {
               <div className="stat-value">
                 {totals.avg_first_token_ms !== undefined ? formatDuration(totals.avg_first_token_ms) : "—"}
               </div>
-              <div className="stat-foot">仅统计已收到首个 Token 的流式对话请求</div>
+              <div className="stat-foot" title="仅统计已收到首个 Token 的流式对话请求">仅流式请求</div>
             </div>
           </section>
 

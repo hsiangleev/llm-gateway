@@ -250,6 +250,7 @@ export function LogsPage() {
                     <th>上游</th>
                     <th>状态</th>
                     <th className="num">用量</th>
+                    <th className="num">首 Token</th>
                     <th className="num">耗时</th>
                   </tr>
                 </thead>
@@ -278,6 +279,9 @@ export function LogsPage() {
                       </td>
                       <td className="num">
                         <UsageSummary log={log} />
+                      </td>
+                      <td className="num" title={log.is_stream ? undefined : "非流式请求"}>
+                        {log.is_stream && log.first_token_ms !== undefined ? formatDuration(log.first_token_ms) : "—"}
                       </td>
                       <td className="num">{formatDuration(log.latency_ms)}</td>
                     </tr>
