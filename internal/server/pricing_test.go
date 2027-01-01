@@ -36,9 +36,13 @@ func TestModelPricingSyncAndCostEstimate(t *testing.T) {
 			},
 		},
 	}
-	fxUpstream := newTestUpstream(t, func(w http.ResponseWriter, r *http.Request, _ []byte) {
+	fxFinalUpstream := newTestUpstream(t, func(w http.ResponseWriter, r *http.Request, _ []byte) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"base":"USD","date":"2026-12-31","rates":{"CNY":7.2}}`)
+	})
+	fxUpstream := newTestUpstream(t, func(w http.ResponseWriter, r *http.Request, _ []byte) {
+		// Mimic api.frankfurter.app redirecting to api.frankfurter.dev/v1.
+		http.Redirect(w, r, fxFinalUpstream.server.URL, http.StatusMovedPermanently)
 	})
 	pricingUpstream := newTestUpstream(t, func(w http.ResponseWriter, r *http.Request, _ []byte) {
 		w.Header().Set("Content-Type", "application/json")

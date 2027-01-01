@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -18,7 +19,7 @@ import (
 
 const (
 	defaultPricingURL   = "https://models.dev/api.json"
-	defaultPricingFXURL = "https://api.frankfurter.app/latest?from=USD&to=CNY"
+	defaultPricingFXURL = "https://api.frankfurter.dev/v1/latest?from=USD&to=CNY"
 	pricingSource       = "models.dev"
 	pricingMaxBody      = 64 << 20
 	pricingMaxAge       = 24 * time.Hour
@@ -74,7 +75,7 @@ func (s *Server) syncPricingIfStale(ctx context.Context, maxAge time.Duration) {
 		slog.Warn("read pricing status failed", "error", err)
 		return
 	}
-	if meta != nil && meta.SyncedAt > 0 && time.Since(time.UnixMilli(meta.SyncedAt)) < maxAge {
+	if meta != nil && meta.SyncedAt > 0 && meta.USDCNYRate > 0 && time.Since(time.UnixMilli(meta.SyncedAt)) < maxAge {
 		return
 	}
 	syncCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
@@ -136,15 +137,43 @@ func (s *Server) SyncPricing(ctx context.Context) error {
 func (s *Server) fetchUSDFXRate(ctx context.Context) (float64, string, error) {
 	fxCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(fxCtx, http.MethodGet, s.pricingFXURL, nil)
-	if err != nil {
-		return 0, "", err
+	target := s.pricingFXURL
+	var resp *http.Response
+	for redirects := 0; redirects <= 3; redirects++ {
+		req, err := http.NewRequestWithContext(fxCtx, http.MethodGet, target, nil)
+		if err != nil {
+			return 0, "", err
+		}
+		req.Header.Set("User-Agent", "llm-gateway/"+Version)
+		req.Header.Set("Accept", "application/json")
+		resp, err = s.client.Do(req)
+		if err != nil {
+			return 0, "", err
+		}
+		if resp.StatusCode < 300 || resp.StatusCode >= 400 {
+			break
+		}
+		location := strings.TrimSpace(resp.Header.Get("Location"))
+		_ = resp.Body.Close()
+		resp = nil
+		if location == "" {
+			return 0, "", fmt.Errorf("汇率接口返回 HTTP 3xx 且缺少跳转地址")
+		}
+		base, err := url.Parse(target)
+		if err != nil {
+			return 0, "", err
+		}
+		next, err := base.Parse(location)
+		if err != nil {
+			return 0, "", err
+		}
+		if next.Scheme != "http" && next.Scheme != "https" {
+			return 0, "", errors.New("汇率接口跳转地址无效")
+		}
+		target = next.String()
 	}
-	req.Header.Set("User-Agent", "llm-gateway/"+Version)
-	req.Header.Set("Accept", "application/json")
-	resp, err := s.client.Do(req)
-	if err != nil {
-		return 0, "", err
+	if resp == nil {
+		return 0, "", errors.New("汇率接口跳转次数过多")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
