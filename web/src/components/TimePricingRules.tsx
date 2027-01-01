@@ -13,6 +13,7 @@ interface RuleForm {
   start: string;
   end: string;
   allDay: boolean;
+  holiday: boolean;
   startDate: string;
   endDate: string;
   multiplier: string;
@@ -26,6 +27,7 @@ const emptyForm: RuleForm = {
   start: "00:30",
   end: "08:30",
   allDay: false,
+  holiday: false,
   startDate: "",
   endDate: "",
   multiplier: "0.5",
@@ -70,6 +72,7 @@ function ruleToForm(rule: PricingTimeRule): RuleForm {
     start: minutesToTime(rule.start_minute),
     end: minutesToTime(rule.end_minute),
     allDay: rule.all_day ?? false,
+    holiday: rule.holiday ?? false,
     startDate: rule.start_date ?? "",
     endDate: rule.end_date ?? "",
     multiplier: String(rule.multiplier),
@@ -149,15 +152,17 @@ export function TimePricingRules() {
       setFormError("开始时间和结束时间不能相同");
       return;
     }
-    const startDate = form.startDate.trim();
-    const endDate = form.endDate.trim();
-    if ((startDate === "") !== (endDate === "")) {
-      setFormError("开始日期和结束日期需同时填写");
-      return;
-    }
-    if (startDate && endDate && startDate > endDate) {
-      setFormError("开始日期不能晚于结束日期");
-      return;
+    const startDate = form.holiday ? "" : form.startDate.trim();
+    const endDate = form.holiday ? "" : form.endDate.trim();
+    if (!form.holiday) {
+      if ((startDate === "") !== (endDate === "")) {
+        setFormError("开始日期和结束日期需同时填写");
+        return;
+      }
+      if (startDate && endDate && startDate > endDate) {
+        setFormError("开始日期不能晚于结束日期");
+        return;
+      }
     }
     const multiplier = Number(form.multiplier);
     if (!Number.isFinite(multiplier) || multiplier <= 0 || multiplier > 100) {
@@ -169,10 +174,11 @@ export function TimePricingRules() {
     const payload = {
       name: form.name.trim(),
       model,
-      weekdays: form.weekdays,
+      weekdays: form.holiday ? 127 : form.weekdays,
       start_minute: startMinute ?? 0,
       end_minute: endMinute ?? 0,
       all_day: form.allDay,
+      holiday: form.holiday,
       start_date: startDate,
       end_date: endDate,
       multiplier,
@@ -211,6 +217,7 @@ export function TimePricingRules() {
         start_minute: rule.start_minute,
         end_minute: rule.end_minute,
         all_day: rule.all_day ?? false,
+        holiday: rule.holiday ?? false,
         start_date: rule.start_date ?? "",
         end_date: rule.end_date ?? "",
         multiplier: rule.multiplier,
@@ -240,9 +247,13 @@ export function TimePricingRules() {
     }
   };
 
-  const weekdayOptions = baseWeekdayOptions.some((option) => option.value === form.weekdays)
-    ? baseWeekdayOptions
-    : [...baseWeekdayOptions, { value: form.weekdays, label: `自定义（${weekdaysLabel(form.weekdays)}）` }];
+  const weekdayOptions: { value: string; label: string }[] = [
+    ...baseWeekdayOptions.map((option) => ({ value: String(option.value), label: option.label })),
+    { value: "holiday", label: "法定节假日（中国）" },
+  ];
+  if (!form.holiday && !baseWeekdayOptions.some((option) => option.value === form.weekdays)) {
+    weekdayOptions.push({ value: String(form.weekdays), label: `自定义（${weekdaysLabel(form.weekdays)}）` });
+  }
 
   return (
     <section className="panel pricing-time-panel">
@@ -259,8 +270,9 @@ export function TimePricingRules() {
         </button>
       </div>
       <div className="pricing-hint">
-        按请求开始时间在网关时区（{timezone}）匹配；导入的历史用量按小时桶中点估算。可同时配置夜间循环规则、周末规则和指定日期（节假日）规则：
-        指定日期规则优先于星期循环规则，更具体的星期规则（如周末）优先于每天规则；相同日期范围和星期的规则时间段不能重叠。倍率 1 表示原价。
+        按请求开始时间在网关时区（{timezone}）匹配；导入的历史用量按小时桶中点估算。可同时配置夜间循环规则、周末规则、法定节假日规则和指定日期规则：
+        指定日期规则优先于法定节假日规则，法定节假日规则优先于工作日/周末/每天规则，更具体的星期规则（如周末）优先于每天规则；相同日期范围和星期的规则时间段不能重叠。
+        法定节假日使用内置中国节假日日历（2025–2027），调休上班日按工作日处理。倍率 1 表示原价。
       </div>
 
       {loadError && (
@@ -303,8 +315,9 @@ export function TimePricingRules() {
                   <td>{rule.name || <span className="muted">未命名</span>}</td>
                   <td><code className="mono">{rule.model}</code></td>
                   <td>
-                    {weekdaysLabel(rule.weekdays)}
-                    {(rule.start_date || rule.end_date) && (
+                    {rule.holiday ? "法定节假日" : weekdaysLabel(rule.weekdays)}
+                    {rule.holiday && <div className="cell-sub">调休上班按工作日</div>}
+                    {!rule.holiday && (rule.start_date || rule.end_date) && (
                       <div className="cell-sub">{rule.start_date} ~ {rule.end_date}</div>
                     )}
                   </td>
@@ -386,13 +399,21 @@ export function TimePricingRules() {
                 <span>生效日期</span>
                 <select
                   className="text-input select-input"
-                  value={String(form.weekdays)}
-                  onChange={(event) => setForm({ ...form, weekdays: Number(event.target.value) })}
+                  value={form.holiday ? "holiday" : String(form.weekdays)}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    if (value === "holiday") {
+                      setForm({ ...form, holiday: true, weekdays: 127, allDay: true, startDate: "", endDate: "" });
+                    } else {
+                      setForm({ ...form, holiday: false, weekdays: Number(value) });
+                    }
+                  }}
                 >
                   {weekdayOptions.map((option) => (
-                    <option key={option.value} value={String(option.value)}>{option.label}</option>
+                    <option key={option.value} value={option.value}>{option.label}</option>
                   ))}
                 </select>
+                {form.holiday && <small>内置 2025–2027 年国务院公布的放假安排；调休上班日按工作日处理。</small>}
               </label>
               <label className="field">
                 <span>计费倍率</span>
@@ -409,29 +430,38 @@ export function TimePricingRules() {
                 <small>例如 0.5 表示按基础估算价 5 折计算；1 表示原价。</small>
               </label>
             </div>
-            <div className="form-grid two">
-              <label className="field">
-                <span>开始日期（可选）</span>
-                <input
-                  className="text-input"
-                  type="date"
-                  value={form.startDate}
-                  onChange={(event) => setForm({ ...form, startDate: event.target.value })}
-                />
-              </label>
-              <label className="field">
-                <span>结束日期（可选）</span>
-                <input
-                  className="text-input"
-                  type="date"
-                  value={form.endDate}
-                  onChange={(event) => setForm({ ...form, endDate: event.target.value })}
-                />
-              </label>
-            </div>
-            <div className="field-help">
-              留空表示按上面的星期循环生效；填写日期范围后仅在该范围内生效（例如法定节假日 2027-10-01 至 2027-10-07）。指定日期规则会覆盖同一模型的循环规则。
-            </div>
+            {!form.holiday && (
+              <>
+                <div className="form-grid two">
+                  <label className="field">
+                    <span>开始日期（可选）</span>
+                    <input
+                      className="text-input"
+                      type="date"
+                      value={form.startDate}
+                      onChange={(event) => setForm({ ...form, startDate: event.target.value })}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>结束日期（可选）</span>
+                    <input
+                      className="text-input"
+                      type="date"
+                      value={form.endDate}
+                      onChange={(event) => setForm({ ...form, endDate: event.target.value })}
+                    />
+                  </label>
+                </div>
+                <div className="field-help">
+                  留空表示按上面的星期循环生效；填写日期范围后仅在该范围内生效（例如 2027-10-01 至 2027-10-07）。指定日期规则会覆盖同一模型的循环规则。
+                </div>
+              </>
+            )}
+            {form.holiday && (
+              <div className="field-help">
+                使用内置中国法定节假日日历（2025–2027）；调休上班日按工作日处理：不享受周末规则，适用工作日规则。法定节假日规则优先于工作日、周末和每天规则。
+              </div>
+            )}
             {!form.allDay && (
               <div className="form-grid two">
                 <label className="field">
@@ -455,7 +485,7 @@ export function TimePricingRules() {
               </div>
             )}
             <div className="field-help">
-              按网关时区 {timezone} 计算；支持跨午夜（例如 23:00–01:00 表示从所选日期的 23:00 到次日 01:00）。相同日期范围和星期的规则不能重叠；周末等更具体的星期规则可覆盖每天规则。
+              按网关时区 {timezone} 计算；支持跨午夜（例如 23:00–01:00 表示从所选日期的 23:00 到次日 01:00）。相同日期范围和星期的规则不能重叠；周末等更具体的星期规则可覆盖每天规则，法定节假日规则可覆盖星期规则。
             </div>
             <div className="form-switches">
               <div className="checkbox-row">

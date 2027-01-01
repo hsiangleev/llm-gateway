@@ -123,6 +123,37 @@ func TestPricingTimeRuleAPI(t *testing.T) {
 	if !holidayRule.AllDay || holidayRule.StartDate != "2027-10-01" || holidayRule.EndDate != "2027-10-07" {
 		t.Fatalf("unexpected holiday rule: %+v", holidayRule)
 	}
+	statutory := map[string]any{
+		"name": "法定节假日", "model": "deepseek-chat", "weekdays": 127,
+		"all_day": true, "holiday": true, "multiplier": 0.2, "enabled": true,
+	}
+	status, data = createRule(statutory)
+	if status != http.StatusCreated {
+		t.Fatalf("statutory holiday rule status %d: %s", status, data)
+	}
+	statutoryRule := decodeBody[struct {
+		Rule store.PricingTimeRule `json:"rule"`
+	}](t, data).Rule
+	if !statutoryRule.Holiday || statutoryRule.Weekdays != 127 || statutoryRule.StartDate != "" {
+		t.Fatalf("unexpected statutory holiday rule: %+v", statutoryRule)
+	}
+	statutoryDup := map[string]any{
+		"name": "法定节假日2", "model": "deepseek-chat", "weekdays": 127,
+		"all_day": true, "holiday": true, "multiplier": 0.3, "enabled": true,
+	}
+	status, data = createRule(statutoryDup)
+	if status != http.StatusBadRequest || testErrorCode(t, data) != "time_rule_overlap" {
+		t.Fatalf("duplicate statutory holiday status=%d body=%s", status, data)
+	}
+	statutoryDated := map[string]any{
+		"name": "节假日带日期", "model": "deepseek-chat", "weekdays": 127,
+		"all_day": true, "holiday": true, "start_date": "2027-10-01", "end_date": "2027-10-02",
+		"multiplier": 0.2, "enabled": true,
+	}
+	status, data = createRule(statutoryDated)
+	if status != http.StatusBadRequest || testErrorCode(t, data) != "invalid_time_rule" {
+		t.Fatalf("statutory holiday with dates status=%d body=%s", status, data)
+	}
 	nightly := map[string]any{
 		"name": "每天夜间", "model": "deepseek-chat", "weekdays": 127,
 		"start_minute": 30, "end_minute": 510, "multiplier": 0.5, "enabled": true,

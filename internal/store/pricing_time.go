@@ -21,22 +21,24 @@ type PricingTimeRule struct {
 	AllDay      bool    `json:"all_day"`
 	StartDate   string  `json:"start_date"`
 	EndDate     string  `json:"end_date"`
+	Holiday     bool    `json:"holiday"`
 	Multiplier  float64 `json:"multiplier"`
 	Enabled     bool    `json:"enabled"`
 	CreatedAt   int64   `json:"created_at"`
 	UpdatedAt   int64   `json:"updated_at"`
 }
 
-const pricingTimeRuleCols = `id, name, model, weekdays, start_minute, end_minute, all_day, start_date, end_date, multiplier, enabled, created_at, updated_at`
+const pricingTimeRuleCols = `id, name, model, weekdays, start_minute, end_minute, all_day, start_date, end_date, holiday, multiplier, enabled, created_at, updated_at`
 
 func scanPricingTimeRule(row Scanner) (*PricingTimeRule, error) {
 	var r PricingTimeRule
-	var allDay, enabled int
+	var allDay, holiday, enabled int
 	if err := row.Scan(&r.ID, &r.Name, &r.Model, &r.Weekdays, &r.StartMinute, &r.EndMinute,
-		&allDay, &r.StartDate, &r.EndDate, &r.Multiplier, &enabled, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		&allDay, &r.StartDate, &r.EndDate, &holiday, &r.Multiplier, &enabled, &r.CreatedAt, &r.UpdatedAt); err != nil {
 		return nil, err
 	}
 	r.AllDay = allDay != 0
+	r.Holiday = holiday != 0
 	r.Enabled = enabled != 0
 	return &r, nil
 }
@@ -76,10 +78,10 @@ func (s *Store) GetPricingTimeRule(ctx context.Context, id int64) (*PricingTimeR
 
 func (s *Store) CreatePricingTimeRule(ctx context.Context, rule PricingTimeRule) (*PricingTimeRule, error) {
 	now := time.Now().UnixMilli()
-	res, err := s.db.ExecContext(ctx, `INSERT INTO pricing_time_rules(name, model, weekdays, start_minute, end_minute, all_day, start_date, end_date, multiplier, enabled, created_at, updated_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	res, err := s.db.ExecContext(ctx, `INSERT INTO pricing_time_rules(name, model, weekdays, start_minute, end_minute, all_day, start_date, end_date, holiday, multiplier, enabled, created_at, updated_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		truncate(rule.Name, 120), truncate(rule.Model, 256), rule.Weekdays, rule.StartMinute, rule.EndMinute,
-		boolInt(rule.AllDay), rule.StartDate, rule.EndDate, rule.Multiplier, boolInt(rule.Enabled), now, now)
+		boolInt(rule.AllDay), rule.StartDate, rule.EndDate, boolInt(rule.Holiday), rule.Multiplier, boolInt(rule.Enabled), now, now)
 	if err != nil {
 		return nil, err
 	}
@@ -95,9 +97,9 @@ func (s *Store) CreatePricingTimeRule(ctx context.Context, rule PricingTimeRule)
 
 func (s *Store) UpdatePricingTimeRule(ctx context.Context, rule PricingTimeRule) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE pricing_time_rules SET name = ?, model = ?, weekdays = ?, start_minute = ?,
-		end_minute = ?, all_day = ?, start_date = ?, end_date = ?, multiplier = ?, enabled = ?, updated_at = ? WHERE id = ?`,
+		end_minute = ?, all_day = ?, start_date = ?, end_date = ?, holiday = ?, multiplier = ?, enabled = ?, updated_at = ? WHERE id = ?`,
 		truncate(rule.Name, 120), truncate(rule.Model, 256), rule.Weekdays, rule.StartMinute, rule.EndMinute,
-		boolInt(rule.AllDay), rule.StartDate, rule.EndDate, rule.Multiplier, boolInt(rule.Enabled), time.Now().UnixMilli(), rule.ID)
+		boolInt(rule.AllDay), rule.StartDate, rule.EndDate, boolInt(rule.Holiday), rule.Multiplier, boolInt(rule.Enabled), time.Now().UnixMilli(), rule.ID)
 	if err != nil {
 		return err
 	}
@@ -196,6 +198,38 @@ func (s *Store) backfillLocalMinutes(ctx context.Context) error {
 	return tx.Commit()
 }
 
+func pricingWeekdayCondition(alias string, weekdays int, previousDay bool) string {
+	if weekdays == 127 {
+		return "1 = 1"
+	}
+	weekdayExpr := fmt.Sprintf("(%s.local_minute_of_week / 1440)", alias)
+	dayExpr := fmt.Sprintf("%s.local_day", alias)
+	if previousDay {
+		weekdayExpr = fmt.Sprintf("((%s.local_minute_of_week / 1440 + 6) %% 7)", alias)
+		dayExpr = fmt.Sprintf("date(%s.local_day, '-1 day')", alias)
+	}
+	adjusted := fmt.Sprintf("(%s IN (SELECT day FROM pricing_holidays WHERE off_day = 0))", dayExpr)
+	if weekdays == 62 {
+		return fmt.Sprintf("(%s OR %s IN (1,2,3,4,5))", adjusted, weekdayExpr)
+	}
+	if weekdays == 65 {
+		return fmt.Sprintf("(NOT %s AND %s IN (0,6))", adjusted, weekdayExpr)
+	}
+	var days []string
+	for day := 0; day < 7; day++ {
+		if weekdays&(1<<day) != 0 {
+			days = append(days, strconv.Itoa(day))
+		}
+	}
+	if len(days) == 0 {
+		return "1 = 0"
+	}
+	if weekdays&62 != 0 {
+		return fmt.Sprintf("((NOT %s AND %s IN (%s)) OR %s)", adjusted, weekdayExpr, strings.Join(days, ","), adjusted)
+	}
+	return fmt.Sprintf("(NOT %s AND %s IN (%s))", adjusted, weekdayExpr, strings.Join(days, ","))
+}
+
 func costRowExpression(alias, modelExpr string, rules []PricingTimeRule) string {
 	base := fmt.Sprintf(`(MAX(COALESCE(%[1]s.prompt_tokens, 0) - COALESCE(%[1]s.cached_tokens, 0), 0) * COALESCE(p.input_per_million, 0)
 		+ COALESCE(%[1]s.cached_tokens, 0) * COALESCE(p.cache_read_per_million, 0)
@@ -204,21 +238,25 @@ func costRowExpression(alias, modelExpr string, rules []PricingTimeRule) string 
 	if len(rules) == 0 {
 		return base
 	}
-	ordered := make([]PricingTimeRule, 0, len(rules))
-	for _, rule := range rules {
-		if rule.StartDate != "" && rule.EndDate != "" {
-			ordered = append(ordered, rule)
-		}
-	}
+	dated := make([]PricingTimeRule, 0, len(rules))
+	holidays := make([]PricingTimeRule, 0, len(rules))
 	weekly := make([]PricingTimeRule, 0, len(rules))
 	for _, rule := range rules {
-		if rule.StartDate == "" || rule.EndDate == "" {
+		switch {
+		case rule.StartDate != "" && rule.EndDate != "":
+			dated = append(dated, rule)
+		case rule.Holiday:
+			holidays = append(holidays, rule)
+		default:
 			weekly = append(weekly, rule)
 		}
 	}
 	sort.SliceStable(weekly, func(i, j int) bool {
 		return bits.OnesCount8(uint8(weekly[i].Weekdays)) < bits.OnesCount8(uint8(weekly[j].Weekdays))
 	})
+	ordered := make([]PricingTimeRule, 0, len(rules))
+	ordered = append(ordered, dated...)
+	ordered = append(ordered, holidays...)
 	ordered = append(ordered, weekly...)
 	var b strings.Builder
 	b.WriteString("(")
@@ -231,34 +269,26 @@ func costRowExpression(alias, modelExpr string, rules []PricingTimeRule) string 
 			parts = append(parts, fmt.Sprintf("%s.local_day >= '%s' AND %s.local_day <= '%s'",
 				alias, strings.ReplaceAll(rule.StartDate, "'", "''"), alias, strings.ReplaceAll(rule.EndDate, "'", "''")))
 		}
-		minuteExpr := fmt.Sprintf("(%s.local_minute_of_week %% 1440)", alias)
-		var days []string
-		if rule.Weekdays != 127 {
-			for day := 0; day < 7; day++ {
-				if rule.Weekdays&(1<<day) != 0 {
-					days = append(days, strconv.Itoa(day))
-				}
-			}
-			if len(days) == 0 {
-				continue
-			}
+		if rule.Holiday {
+			parts = append(parts, fmt.Sprintf("%s.local_day IN (SELECT day FROM pricing_holidays WHERE off_day = 1)", alias))
 		}
+		minuteExpr := fmt.Sprintf("(%s.local_minute_of_week %% 1440)", alias)
 		if rule.AllDay {
-			if len(days) > 0 {
-				parts = append(parts, fmt.Sprintf("(%s.local_minute_of_week / 1440) IN (%s)", alias, strings.Join(days, ",")))
+			if !rule.Holiday {
+				parts = append(parts, pricingWeekdayCondition(alias, rule.Weekdays, false))
 			}
 		} else if rule.StartMinute < rule.EndMinute {
 			condition := fmt.Sprintf("%s >= %d AND %s < %d", minuteExpr, rule.StartMinute, minuteExpr, rule.EndMinute)
-			if len(days) > 0 {
-				condition = fmt.Sprintf("(%s.local_minute_of_week / 1440) IN (%s) AND (%s)", alias, strings.Join(days, ","), condition)
+			if !rule.Holiday {
+				condition = fmt.Sprintf("(%s) AND (%s)", pricingWeekdayCondition(alias, rule.Weekdays, false), condition)
 			}
 			parts = append(parts, condition)
 		} else {
 			late := fmt.Sprintf("%s >= %d", minuteExpr, rule.StartMinute)
 			early := fmt.Sprintf("%s < %d", minuteExpr, rule.EndMinute)
-			if len(days) > 0 {
-				late = fmt.Sprintf("(%s.local_minute_of_week / 1440) IN (%s) AND %s", alias, strings.Join(days, ","), late)
-				early = fmt.Sprintf("((%s.local_minute_of_week / 1440 + 6) %% 7) IN (%s) AND %s", alias, strings.Join(days, ","), early)
+			if !rule.Holiday {
+				late = fmt.Sprintf("(%s) AND %s", pricingWeekdayCondition(alias, rule.Weekdays, false), late)
+				early = fmt.Sprintf("(%s) AND %s", pricingWeekdayCondition(alias, rule.Weekdays, true), early)
 			}
 			parts = append(parts, fmt.Sprintf("((%s) OR (%s))", late, early))
 		}

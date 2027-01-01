@@ -21,6 +21,7 @@ type timeRulePayload struct {
 	AllDay      bool    `json:"all_day"`
 	StartDate   string  `json:"start_date"`
 	EndDate     string  `json:"end_date"`
+	Holiday     bool    `json:"holiday"`
 	Multiplier  float64 `json:"multiplier"`
 	Enabled     *bool   `json:"enabled"`
 }
@@ -43,24 +44,34 @@ func normalizeTimeRule(payload timeRulePayload, existing *store.PricingTimeRule)
 	if err != nil {
 		return rule, err
 	}
-	if payload.Weekdays < 1 || payload.Weekdays > 127 {
-		return rule, errors.New("生效日期无效")
-	}
 	startDate := strings.TrimSpace(payload.StartDate)
 	endDate := strings.TrimSpace(payload.EndDate)
-	if (startDate == "") != (endDate == "") {
-		return rule, errors.New("开始日期和结束日期需同时填写")
+	if payload.Holiday {
+		if startDate != "" || endDate != "" {
+			return rule, errors.New("法定节假日规则不需要填写日期范围")
+		}
+	} else {
+		if payload.Weekdays < 1 || payload.Weekdays > 127 {
+			return rule, errors.New("生效日期无效")
+		}
+		if (startDate == "") != (endDate == "") {
+			return rule, errors.New("开始日期和结束日期需同时填写")
+		}
+		if startDate != "" {
+			if _, err := time.Parse("2006-01-02", startDate); err != nil {
+				return rule, errors.New("开始日期格式无效")
+			}
+			if _, err := time.Parse("2006-01-02", endDate); err != nil {
+				return rule, errors.New("结束日期格式无效")
+			}
+			if startDate > endDate {
+				return rule, errors.New("开始日期不能晚于结束日期")
+			}
+		}
 	}
-	if startDate != "" {
-		if _, err := time.Parse("2006-01-02", startDate); err != nil {
-			return rule, errors.New("开始日期格式无效")
-		}
-		if _, err := time.Parse("2006-01-02", endDate); err != nil {
-			return rule, errors.New("结束日期格式无效")
-		}
-		if startDate > endDate {
-			return rule, errors.New("开始日期不能晚于结束日期")
-		}
+	weekdays := payload.Weekdays
+	if payload.Holiday {
+		weekdays = 127
 	}
 	startMinute, endMinute := payload.StartMinute, payload.EndMinute
 	if payload.AllDay {
@@ -82,12 +93,13 @@ func normalizeTimeRule(payload timeRulePayload, existing *store.PricingTimeRule)
 	}
 	rule.Name = name
 	rule.Model = model
-	rule.Weekdays = payload.Weekdays
+	rule.Weekdays = weekdays
 	rule.StartMinute = startMinute
 	rule.EndMinute = endMinute
 	rule.AllDay = payload.AllDay
 	rule.StartDate = startDate
 	rule.EndDate = endDate
+	rule.Holiday = payload.Holiday
 	rule.Multiplier = payload.Multiplier
 	rule.Enabled = enabled
 	return rule, nil
@@ -123,7 +135,7 @@ func timeRulesOverlap(a, b store.PricingTimeRule) bool {
 	}
 	aDated := a.StartDate != "" && a.EndDate != ""
 	bDated := b.StartDate != "" && b.EndDate != ""
-	// A date-specific rule overrides a recurring weekly rule on those dates.
+	// A date-specific rule overrides a holiday or recurring weekly rule on those dates.
 	if aDated != bDated {
 		return false
 	}
@@ -132,7 +144,13 @@ func timeRulesOverlap(a, b store.PricingTimeRule) bool {
 			return false
 		}
 	}
-	if !aDated && !bDated && a.Weekdays != b.Weekdays {
+	aHoliday := a.Holiday && !aDated
+	bHoliday := b.Holiday && !bDated
+	// A statutory holiday rule overrides a recurring weekly rule on holidays.
+	if aHoliday != bHoliday {
+		return false
+	}
+	if !aDated && !bDated && !aHoliday && !bHoliday && a.Weekdays != b.Weekdays {
 		// Different weekday scopes are allowed; the narrower weekday scope
 		// (for example weekend vs every day) takes precedence in cost SQL.
 		return false
@@ -166,7 +184,7 @@ func (s *Server) validateTimeRuleOverlap(r *http.Request, rule store.PricingTime
 			if label == "" {
 				label = existing.Model
 			}
-			return fmt.Errorf("与规则「%s」的时间段重叠（相同日期范围和星期的规则不能重叠；周末等更具体的星期规则可覆盖每天规则，指定日期规则可覆盖循环规则）", label)
+			return fmt.Errorf("与规则「%s」的时间段重叠（相同日期范围和星期的规则不能重叠；周末等更具体的星期规则可覆盖每天规则，法定节假日规则可覆盖星期规则，指定日期规则可覆盖所有循环规则）", label)
 		}
 	}
 	return nil

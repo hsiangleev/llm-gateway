@@ -264,10 +264,12 @@ func TestPricingTimeRuleCost(t *testing.T) {
 	entries := []ModelPrice{
 		{Provider: "deepseek", Model: "deepseek-chat", DisplayName: "DeepSeek", InputPerMillion: 1, OutputPerMillion: 2},
 		{Provider: "deepseek", Model: "night-model", DisplayName: "Night", InputPerMillion: 1, OutputPerMillion: 2},
+		{Provider: "deepseek", Model: "calendar-model", DisplayName: "Calendar", InputPerMillion: 1, OutputPerMillion: 2},
 	}
 	resolved := []ResolvedModelPrice{
 		{Model: "deepseek-chat", Provider: "deepseek", DisplayName: "DeepSeek", InputPerMillion: 1, OutputPerMillion: 2, CacheReadPerMillion: 0.5, CacheWritePerMillion: 0.25, Currency: "USD"},
 		{Model: "night-model", Provider: "deepseek", DisplayName: "Night", InputPerMillion: 1, OutputPerMillion: 2, CacheReadPerMillion: 0.5, CacheWritePerMillion: 0.25, Currency: "USD"},
+		{Model: "calendar-model", Provider: "deepseek", DisplayName: "Calendar", InputPerMillion: 1, OutputPerMillion: 2, Currency: "USD"},
 	}
 	if err := s.ReplacePricing(ctx, entries, resolved, PricingMeta{Source: "models.dev", ProviderCount: 1, ModelCount: 2, Status: "ok"}); err != nil {
 		t.Fatal(err)
@@ -404,6 +406,35 @@ func TestPricingTimeRuleCost(t *testing.T) {
 	if math.Abs(stats.Totals.EstimatedCostUSD-(want+0.0005625)) > 1e-9 {
 		t.Fatalf("combined cost = %.9f, want %.9f", stats.Totals.EstimatedCostUSD, want+0.0005625)
 	}
+
+	// Statutory holiday rule and adjusted-workday handling.
+	for _, rule := range []PricingTimeRule{
+		{Name: "节假日", Model: "calendar-model", Weekdays: 127, Holiday: true, AllDay: true, Multiplier: 0.2, Enabled: true},
+		{Name: "周末", Model: "calendar-model", Weekdays: 65, AllDay: true, Multiplier: 0.5, Enabled: true},
+		{Name: "工作日", Model: "calendar-model", Weekdays: 62, AllDay: true, Multiplier: 0.8, Enabled: true},
+	} {
+		if _, err := s.CreatePricingTimeRule(ctx, rule); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkDayCost := func(name string, at time.Time, model string, want float64) {
+		t.Helper()
+		id := "req-cal-" + name
+		addRequest(id, at, model, 1000, 0)
+		got, err := s.GetStats(ctx, at.Add(-time.Hour).UnixMilli(), at.Add(time.Hour).UnixMilli(), []string{at.Format("2006-01-02")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if math.Abs(got.Totals.EstimatedCostUSD-want) > 1e-9 {
+			t.Fatalf("%s cost = %.9f, want %.9f", name, got.Totals.EstimatedCostUSD, want)
+		}
+	}
+	// 2027-05-08 is a Saturday adjusted to a workday -> workday rule, not weekend.
+	checkDayCost("adjusted-saturday", time.Date(2027, 5, 8, 12, 0, 0, 0, loc), "calendar-model", 0.0008)
+	checkDayCost("regular-sunday", time.Date(2027, 5, 9, 12, 0, 0, 0, loc), "calendar-model", 0.0005)
+	// 2027-06-09 is a statutory holiday (Wednesday) -> holiday rule overrides workday.
+	checkDayCost("holiday", time.Date(2027, 6, 9, 12, 0, 0, 0, loc), "calendar-model", 0.0002)
+	checkDayCost("regular-workday", time.Date(2027, 6, 10, 12, 0, 0, 0, loc), "calendar-model", 0.0008)
 }
 
 func TestLocalMinuteBackfill(t *testing.T) {
