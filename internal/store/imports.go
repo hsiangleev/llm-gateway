@@ -188,16 +188,17 @@ func (s *Store) CreateUsageImport(ctx context.Context, item UsageImport, buckets
 		return nil, err
 	}
 	stmt, err := tx.PrepareContext(ctx, `INSERT INTO usage_import_hourly(batch_id, bucket_ms, day, endpoint, model,
-		requests, prompt_tokens, completion_tokens, total_tokens, cached_tokens, cache_write_tokens, local_minute_of_week)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		requests, prompt_tokens, completion_tokens, total_tokens, cached_tokens, cache_write_tokens, local_minute_of_week, local_day)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return nil, err
 	}
 	defer stmt.Close()
 	for _, bucket := range buckets {
+		mid := bucket.BucketMS + 30*60*1000
 		if _, err := stmt.ExecContext(ctx, id, bucket.BucketMS, bucket.Day, bucket.Endpoint, truncate(bucket.Model, 256),
 			bucket.Requests, bucket.PromptTokens, bucket.CompletionTokens, bucket.TotalTokens, bucket.CachedTokens,
-			bucket.CacheWriteTokens, localMinuteOfWeek(bucket.BucketMS+30*60*1000, s.loc)); err != nil {
+			bucket.CacheWriteTokens, localMinuteOfWeek(mid, s.loc), localDay(mid, s.loc)); err != nil {
 			return nil, err
 		}
 	}

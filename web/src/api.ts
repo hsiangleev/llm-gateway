@@ -153,6 +153,9 @@ export interface PricingTimeRule {
   weekdays: number;
   start_minute: number;
   end_minute: number;
+  all_day: boolean;
+  start_date: string;
+  end_date: string;
   multiplier: number;
   enabled: boolean;
   created_at: number;

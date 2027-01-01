@@ -12,6 +12,9 @@ interface RuleForm {
   weekdays: number;
   start: string;
   end: string;
+  allDay: boolean;
+  startDate: string;
+  endDate: string;
   multiplier: string;
   enabled: boolean;
 }
@@ -22,6 +25,9 @@ const emptyForm: RuleForm = {
   weekdays: 127,
   start: "00:30",
   end: "08:30",
+  allDay: false,
+  startDate: "",
+  endDate: "",
   multiplier: "0.5",
   enabled: true,
 };
@@ -63,6 +69,9 @@ function ruleToForm(rule: PricingTimeRule): RuleForm {
     weekdays: rule.weekdays,
     start: minutesToTime(rule.start_minute),
     end: minutesToTime(rule.end_minute),
+    allDay: rule.all_day ?? false,
+    startDate: rule.start_date ?? "",
+    endDate: rule.end_date ?? "",
     multiplier: String(rule.multiplier),
     enabled: rule.enabled,
   };
@@ -130,14 +139,24 @@ export function TimePricingRules() {
       setFormError("请输入模型名称");
       return;
     }
-    const startMinute = timeToMinutes(form.start);
-    const endMinute = timeToMinutes(form.end);
-    if (startMinute === null || endMinute === null) {
+    const startMinute = form.allDay ? 0 : timeToMinutes(form.start);
+    const endMinute = form.allDay ? 0 : timeToMinutes(form.end);
+    if (!form.allDay && (startMinute === null || endMinute === null)) {
       setFormError("请输入有效的开始和结束时间");
       return;
     }
-    if (startMinute === endMinute) {
+    if (!form.allDay && startMinute === endMinute) {
       setFormError("开始时间和结束时间不能相同");
+      return;
+    }
+    const startDate = form.startDate.trim();
+    const endDate = form.endDate.trim();
+    if ((startDate === "") !== (endDate === "")) {
+      setFormError("开始日期和结束日期需同时填写");
+      return;
+    }
+    if (startDate && endDate && startDate > endDate) {
+      setFormError("开始日期不能晚于结束日期");
       return;
     }
     const multiplier = Number(form.multiplier);
@@ -151,8 +170,11 @@ export function TimePricingRules() {
       name: form.name.trim(),
       model,
       weekdays: form.weekdays,
-      start_minute: startMinute,
-      end_minute: endMinute,
+      start_minute: startMinute ?? 0,
+      end_minute: endMinute ?? 0,
+      all_day: form.allDay,
+      start_date: startDate,
+      end_date: endDate,
       multiplier,
       enabled: form.enabled,
     };
@@ -188,6 +210,9 @@ export function TimePricingRules() {
         weekdays: rule.weekdays,
         start_minute: rule.start_minute,
         end_minute: rule.end_minute,
+        all_day: rule.all_day ?? false,
+        start_date: rule.start_date ?? "",
+        end_date: rule.end_date ?? "",
         multiplier: rule.multiplier,
         enabled: next,
       });
@@ -234,8 +259,8 @@ export function TimePricingRules() {
         </button>
       </div>
       <div className="pricing-hint">
-        按请求开始时间在网关时区（{timezone}）匹配；导入的历史用量按小时桶中点估算。同一模型已启用的规则时间段不能重叠。
-        例如 DeepSeek 闲时可配置 00:30–08:30、倍率 0.5；倍率 1 表示原价。
+        按请求开始时间在网关时区（{timezone}）匹配；导入的历史用量按小时桶中点估算。可同时配置循环规则（例如每天夜间闲时）和指定日期规则（例如法定节假日全天闲时）；
+        指定日期规则会覆盖同一模型的循环规则，同类型规则时间段不能重叠。倍率 1 表示原价。
       </div>
 
       {loadError && (
@@ -277,10 +302,15 @@ export function TimePricingRules() {
                 <tr key={rule.id}>
                   <td>{rule.name || <span className="muted">未命名</span>}</td>
                   <td><code className="mono">{rule.model}</code></td>
-                  <td>{weekdaysLabel(rule.weekdays)}</td>
+                  <td>
+                    {weekdaysLabel(rule.weekdays)}
+                    {(rule.start_date || rule.end_date) && (
+                      <div className="cell-sub">{rule.start_date} ~ {rule.end_date}</div>
+                    )}
+                  </td>
                   <td className="mono">
-                    {minutesToTime(rule.start_minute)}–{minutesToTime(rule.end_minute)}
-                    {rule.start_minute > rule.end_minute && <span className="cell-sub"> 跨午夜</span>}
+                    {rule.all_day ? "全天" : `${minutesToTime(rule.start_minute)}–${minutesToTime(rule.end_minute)}`}
+                    {!rule.all_day && rule.start_minute > rule.end_minute && <span className="cell-sub"> 跨午夜</span>}
                   </td>
                   <td className="num">× {rule.multiplier}</td>
                   <td>
@@ -381,28 +411,60 @@ export function TimePricingRules() {
             </div>
             <div className="form-grid two">
               <label className="field">
-                <span>开始时间</span>
+                <span>开始日期（可选）</span>
                 <input
                   className="text-input"
-                  type="time"
-                  value={form.start}
-                  onChange={(event) => setForm({ ...form, start: event.target.value })}
+                  type="date"
+                  value={form.startDate}
+                  onChange={(event) => setForm({ ...form, startDate: event.target.value })}
                 />
               </label>
               <label className="field">
-                <span>结束时间</span>
+                <span>结束日期（可选）</span>
                 <input
                   className="text-input"
-                  type="time"
-                  value={form.end}
-                  onChange={(event) => setForm({ ...form, end: event.target.value })}
+                  type="date"
+                  value={form.endDate}
+                  onChange={(event) => setForm({ ...form, endDate: event.target.value })}
                 />
               </label>
             </div>
             <div className="field-help">
-              按网关时区 {timezone} 计算；支持跨午夜（例如 23:00–01:00 表示从所选日期的 23:00 到次日 01:00）。同一模型已启用的规则不能重叠。
+              留空表示按上面的星期循环生效；填写日期范围后仅在该范围内生效（例如法定节假日 2027-10-01 至 2027-10-07）。指定日期规则会覆盖同一模型的循环规则。
+            </div>
+            {!form.allDay && (
+              <div className="form-grid two">
+                <label className="field">
+                  <span>开始时间</span>
+                  <input
+                    className="text-input"
+                    type="time"
+                    value={form.start}
+                    onChange={(event) => setForm({ ...form, start: event.target.value })}
+                  />
+                </label>
+                <label className="field">
+                  <span>结束时间</span>
+                  <input
+                    className="text-input"
+                    type="time"
+                    value={form.end}
+                    onChange={(event) => setForm({ ...form, end: event.target.value })}
+                  />
+                </label>
+              </div>
+            )}
+            <div className="field-help">
+              按网关时区 {timezone} 计算；支持跨午夜（例如 23:00–01:00 表示从所选日期的 23:00 到次日 01:00）。同类型规则时间段不能重叠。
             </div>
             <div className="form-switches">
+              <div className="checkbox-row">
+                <Toggle checked={form.allDay} label="全天生效" onChange={(next) => setForm({ ...form, allDay: next })} />
+                <div>
+                  <strong>全天生效</strong>
+                  <small>忽略具体时间段，所选日期/星期的 00:00–24:00 都生效。</small>
+                </div>
+              </div>
               <div className="checkbox-row">
                 <Toggle checked={form.enabled} label="启用分时规则" onChange={(next) => setForm({ ...form, enabled: next })} />
                 <div>

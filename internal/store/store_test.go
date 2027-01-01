@@ -319,6 +319,24 @@ func TestPricingTimeRuleCost(t *testing.T) {
 	// Monday 23:00-01:00 rule must cover Tuesday 00:30 (previous day is Monday).
 	tuesdayEarly := time.Date(2027, 1, 5, 0, 30, 0, 0, loc)
 	addRequest("req-night", tuesdayEarly, "night-model", 1000, 0)
+	// A date-specific all-day rule overrides the recurring night rule on holidays.
+	if _, err := s.CreatePricingTimeRule(ctx, PricingTimeRule{
+		Name: "国庆闲时", Model: "deepseek-chat", Weekdays: 127, AllDay: true,
+		StartDate: "2027-10-01", EndDate: "2027-10-07", Multiplier: 0.3, Enabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	holidayNight := time.Date(2027, 10, 2, 1, 0, 0, 0, loc)
+	addRequest("req-holiday-night", holidayNight, "deepseek-chat", 1000, 0)
+	holidayDay := time.Date(2027, 10, 2, 12, 0, 0, 0, loc)
+	addRequest("req-holiday-day", holidayDay, "deepseek-chat", 1000, 0)
+	holidayStats, err := s.GetStats(ctx, holidayNight.Add(-time.Hour).UnixMilli(), holidayDay.Add(time.Hour).UnixMilli(), []string{"2027-10-02"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if math.Abs(holidayStats.Totals.EstimatedCostUSD-0.0006) > 1e-9 {
+		t.Fatalf("holiday all-day override cost = %.9f, want 0.0006", holidayStats.Totals.EstimatedCostUSD)
+	}
 
 	stats, err := s.GetStats(ctx, offpeak.Add(-time.Hour).UnixMilli(), peak.Add(time.Hour).UnixMilli(), []string{"2027-01-01"})
 	if err != nil {
@@ -379,7 +397,7 @@ func TestLocalMinuteBackfill(t *testing.T) {
 	if err := s.StartRequest(ctx, "req_bf", start, key, "chat.completions", 0, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.ExecContext(ctx, `UPDATE requests SET local_minute_of_week = -1 WHERE request_id = 'req_bf'`); err != nil {
+	if _, err := s.db.ExecContext(ctx, `UPDATE requests SET local_minute_of_week = -1, local_day = '' WHERE request_id = 'req_bf'`); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
@@ -391,11 +409,15 @@ func TestLocalMinuteBackfill(t *testing.T) {
 	}
 	defer s.Close()
 	var minute int
-	if err := s.db.QueryRowContext(ctx, `SELECT local_minute_of_week FROM requests WHERE request_id = 'req_bf'`).Scan(&minute); err != nil {
+	var day string
+	if err := s.db.QueryRowContext(ctx, `SELECT local_minute_of_week, local_day FROM requests WHERE request_id = 'req_bf'`).Scan(&minute, &day); err != nil {
 		t.Fatal(err)
 	}
 	if want := localMinuteOfWeek(start.UnixMilli(), loc); minute != want {
 		t.Fatalf("backfilled local_minute_of_week = %d, want %d", minute, want)
+	}
+	if day != "2027-01-01" {
+		t.Fatalf("backfilled local_day = %q, want 2027-01-01", day)
 	}
 }
 

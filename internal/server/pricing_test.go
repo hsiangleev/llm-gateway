@@ -108,6 +108,48 @@ func TestPricingTimeRuleAPI(t *testing.T) {
 		t.Fatalf("non-overlapping rule status %d: %s", status, data)
 	}
 
+	holiday := map[string]any{
+		"name": "国庆全天", "model": "deepseek-chat", "weekdays": 127,
+		"all_day": true, "start_date": "2027-10-01", "end_date": "2027-10-07",
+		"multiplier": 0.3, "enabled": true,
+	}
+	status, data = createRule(holiday)
+	if status != http.StatusCreated {
+		t.Fatalf("holiday rule status %d: %s", status, data)
+	}
+	holidayRule := decodeBody[struct {
+		Rule store.PricingTimeRule `json:"rule"`
+	}](t, data).Rule
+	if !holidayRule.AllDay || holidayRule.StartDate != "2027-10-01" || holidayRule.EndDate != "2027-10-07" {
+		t.Fatalf("unexpected holiday rule: %+v", holidayRule)
+	}
+	nightly := map[string]any{
+		"name": "每天夜间", "model": "deepseek-chat", "weekdays": 127,
+		"start_minute": 30, "end_minute": 510, "multiplier": 0.5, "enabled": true,
+	}
+	status, data = createRule(nightly)
+	if status != http.StatusCreated {
+		t.Fatalf("nightly rule overlapping holiday should be allowed, status %d: %s", status, data)
+	}
+	holidayOverlap := map[string]any{
+		"name": "国庆重叠", "model": "deepseek-chat", "weekdays": 127,
+		"start_minute": 0, "end_minute": 60, "start_date": "2027-10-02", "end_date": "2027-10-03",
+		"multiplier": 0.4, "enabled": true,
+	}
+	status, data = createRule(holidayOverlap)
+	if status != http.StatusBadRequest || testErrorCode(t, data) != "time_rule_overlap" {
+		t.Fatalf("date-specific overlap status=%d body=%s", status, data)
+	}
+	badDate := map[string]any{
+		"name": "日期错误", "model": "deepseek-chat", "weekdays": 127,
+		"start_minute": 30, "end_minute": 60, "start_date": "2027-10-07", "end_date": "2027-10-01",
+		"multiplier": 0.5, "enabled": true,
+	}
+	status, data = createRule(badDate)
+	if status != http.StatusBadRequest || testErrorCode(t, data) != "invalid_time_rule" {
+		t.Fatalf("bad date range status=%d body=%s", status, data)
+	}
+
 	updateBody, _ := json.Marshal(map[string]any{
 		"name": "周一夜 5 折", "model": "night-model", "weekdays": 1 << 1,
 		"start_minute": 23 * 60, "end_minute": 60, "multiplier": 0.5, "enabled": false,

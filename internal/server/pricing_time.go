@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"strings"
+	"time"
 
 	"llm-gateway/internal/store"
 )
@@ -17,6 +18,9 @@ type timeRulePayload struct {
 	Weekdays    int     `json:"weekdays"`
 	StartMinute int     `json:"start_minute"`
 	EndMinute   int     `json:"end_minute"`
+	AllDay      bool    `json:"all_day"`
+	StartDate   string  `json:"start_date"`
+	EndDate     string  `json:"end_date"`
 	Multiplier  float64 `json:"multiplier"`
 	Enabled     *bool   `json:"enabled"`
 }
@@ -42,11 +46,32 @@ func normalizeTimeRule(payload timeRulePayload, existing *store.PricingTimeRule)
 	if payload.Weekdays < 1 || payload.Weekdays > 127 {
 		return rule, errors.New("生效日期无效")
 	}
-	if payload.StartMinute < 0 || payload.StartMinute > 1439 || payload.EndMinute < 0 || payload.EndMinute > 1439 {
-		return rule, errors.New("时间必须在 00:00 到 23:59 之间")
+	startDate := strings.TrimSpace(payload.StartDate)
+	endDate := strings.TrimSpace(payload.EndDate)
+	if (startDate == "") != (endDate == "") {
+		return rule, errors.New("开始日期和结束日期需同时填写")
 	}
-	if payload.StartMinute == payload.EndMinute {
-		return rule, errors.New("开始时间和结束时间不能相同")
+	if startDate != "" {
+		if _, err := time.Parse("2006-01-02", startDate); err != nil {
+			return rule, errors.New("开始日期格式无效")
+		}
+		if _, err := time.Parse("2006-01-02", endDate); err != nil {
+			return rule, errors.New("结束日期格式无效")
+		}
+		if startDate > endDate {
+			return rule, errors.New("开始日期不能晚于结束日期")
+		}
+	}
+	startMinute, endMinute := payload.StartMinute, payload.EndMinute
+	if payload.AllDay {
+		startMinute, endMinute = 0, 0
+	} else {
+		if startMinute < 0 || startMinute > 1439 || endMinute < 0 || endMinute > 1439 {
+			return rule, errors.New("时间必须在 00:00 到 23:59 之间")
+		}
+		if startMinute == endMinute {
+			return rule, errors.New("开始时间和结束时间不能相同")
+		}
 	}
 	if math.IsNaN(payload.Multiplier) || math.IsInf(payload.Multiplier, 0) || payload.Multiplier <= 0 || payload.Multiplier > 100 {
 		return rule, errors.New("倍率必须大于 0 且不超过 100")
@@ -58,8 +83,11 @@ func normalizeTimeRule(payload timeRulePayload, existing *store.PricingTimeRule)
 	rule.Name = name
 	rule.Model = model
 	rule.Weekdays = payload.Weekdays
-	rule.StartMinute = payload.StartMinute
-	rule.EndMinute = payload.EndMinute
+	rule.StartMinute = startMinute
+	rule.EndMinute = endMinute
+	rule.AllDay = payload.AllDay
+	rule.StartDate = startDate
+	rule.EndDate = endDate
 	rule.Multiplier = payload.Multiplier
 	rule.Enabled = enabled
 	return rule, nil
@@ -72,6 +100,10 @@ func timeRuleIntervals(rule store.PricingTimeRule) [][2]int {
 			continue
 		}
 		base := day * 1440
+		if rule.AllDay {
+			intervals = append(intervals, [2]int{base, base + 1440})
+			continue
+		}
 		if rule.StartMinute < rule.EndMinute {
 			intervals = append(intervals, [2]int{base + rule.StartMinute, base + rule.EndMinute})
 			continue
@@ -88,6 +120,17 @@ func timeRuleIntervals(rule store.PricingTimeRule) [][2]int {
 func timeRulesOverlap(a, b store.PricingTimeRule) bool {
 	if !a.Enabled || !b.Enabled || a.Model != b.Model {
 		return false
+	}
+	aDated := a.StartDate != "" && a.EndDate != ""
+	bDated := b.StartDate != "" && b.EndDate != ""
+	// A date-specific rule overrides a recurring weekly rule on those dates.
+	if aDated != bDated {
+		return false
+	}
+	if aDated && bDated {
+		if a.StartDate > b.EndDate || b.StartDate > a.EndDate {
+			return false
+		}
 	}
 	ai := timeRuleIntervals(a)
 	bi := timeRuleIntervals(b)

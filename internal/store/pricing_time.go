@@ -16,21 +16,25 @@ type PricingTimeRule struct {
 	Weekdays    int     `json:"weekdays"`
 	StartMinute int     `json:"start_minute"`
 	EndMinute   int     `json:"end_minute"`
+	AllDay      bool    `json:"all_day"`
+	StartDate   string  `json:"start_date"`
+	EndDate     string  `json:"end_date"`
 	Multiplier  float64 `json:"multiplier"`
 	Enabled     bool    `json:"enabled"`
 	CreatedAt   int64   `json:"created_at"`
 	UpdatedAt   int64   `json:"updated_at"`
 }
 
-const pricingTimeRuleCols = `id, name, model, weekdays, start_minute, end_minute, multiplier, enabled, created_at, updated_at`
+const pricingTimeRuleCols = `id, name, model, weekdays, start_minute, end_minute, all_day, start_date, end_date, multiplier, enabled, created_at, updated_at`
 
 func scanPricingTimeRule(row Scanner) (*PricingTimeRule, error) {
 	var r PricingTimeRule
-	var enabled int
+	var allDay, enabled int
 	if err := row.Scan(&r.ID, &r.Name, &r.Model, &r.Weekdays, &r.StartMinute, &r.EndMinute,
-		&r.Multiplier, &enabled, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		&allDay, &r.StartDate, &r.EndDate, &r.Multiplier, &enabled, &r.CreatedAt, &r.UpdatedAt); err != nil {
 		return nil, err
 	}
+	r.AllDay = allDay != 0
 	r.Enabled = enabled != 0
 	return &r, nil
 }
@@ -70,10 +74,10 @@ func (s *Store) GetPricingTimeRule(ctx context.Context, id int64) (*PricingTimeR
 
 func (s *Store) CreatePricingTimeRule(ctx context.Context, rule PricingTimeRule) (*PricingTimeRule, error) {
 	now := time.Now().UnixMilli()
-	res, err := s.db.ExecContext(ctx, `INSERT INTO pricing_time_rules(name, model, weekdays, start_minute, end_minute, multiplier, enabled, created_at, updated_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	res, err := s.db.ExecContext(ctx, `INSERT INTO pricing_time_rules(name, model, weekdays, start_minute, end_minute, all_day, start_date, end_date, multiplier, enabled, created_at, updated_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		truncate(rule.Name, 120), truncate(rule.Model, 256), rule.Weekdays, rule.StartMinute, rule.EndMinute,
-		rule.Multiplier, boolInt(rule.Enabled), now, now)
+		boolInt(rule.AllDay), rule.StartDate, rule.EndDate, rule.Multiplier, boolInt(rule.Enabled), now, now)
 	if err != nil {
 		return nil, err
 	}
@@ -89,9 +93,9 @@ func (s *Store) CreatePricingTimeRule(ctx context.Context, rule PricingTimeRule)
 
 func (s *Store) UpdatePricingTimeRule(ctx context.Context, rule PricingTimeRule) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE pricing_time_rules SET name = ?, model = ?, weekdays = ?, start_minute = ?,
-		end_minute = ?, multiplier = ?, enabled = ?, updated_at = ? WHERE id = ?`,
+		end_minute = ?, all_day = ?, start_date = ?, end_date = ?, multiplier = ?, enabled = ?, updated_at = ? WHERE id = ?`,
 		truncate(rule.Name, 120), truncate(rule.Model, 256), rule.Weekdays, rule.StartMinute, rule.EndMinute,
-		rule.Multiplier, boolInt(rule.Enabled), time.Now().UnixMilli(), rule.ID)
+		boolInt(rule.AllDay), rule.StartDate, rule.EndDate, rule.Multiplier, boolInt(rule.Enabled), time.Now().UnixMilli(), rule.ID)
 	if err != nil {
 		return err
 	}
@@ -119,6 +123,10 @@ func localMinuteOfWeek(ms int64, loc *time.Location) int {
 	return int(t.Weekday())*1440 + t.Hour()*60 + t.Minute()
 }
 
+func localDay(ms int64, loc *time.Location) string {
+	return time.UnixMilli(ms).In(loc).Format("2006-01-02")
+}
+
 func (s *Store) backfillLocalMinutes(ctx context.Context) error {
 	type pendingRow struct {
 		id int64
@@ -140,11 +148,11 @@ func (s *Store) backfillLocalMinutes(ctx context.Context) error {
 		}
 		return out, rows.Err()
 	}
-	requests, err := load(`SELECT id, created_at FROM requests WHERE local_minute_of_week < 0`)
+	requests, err := load(`SELECT id, created_at FROM requests WHERE local_minute_of_week < 0 OR local_day = ''`)
 	if err != nil {
 		return err
 	}
-	imports, err := load(`SELECT id, bucket_ms FROM usage_import_hourly WHERE local_minute_of_week < 0`)
+	imports, err := load(`SELECT id, bucket_ms FROM usage_import_hourly WHERE local_minute_of_week < 0 OR local_day = ''`)
 	if err != nil {
 		return err
 	}
@@ -157,12 +165,12 @@ func (s *Store) backfillLocalMinutes(ctx context.Context) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 	if len(requests) > 0 {
-		stmt, err := tx.PrepareContext(ctx, `UPDATE requests SET local_minute_of_week = ? WHERE id = ?`)
+		stmt, err := tx.PrepareContext(ctx, `UPDATE requests SET local_minute_of_week = ?, local_day = ? WHERE id = ?`)
 		if err != nil {
 			return err
 		}
 		for _, row := range requests {
-			if _, err := stmt.ExecContext(ctx, localMinuteOfWeek(row.ms, s.loc), row.id); err != nil {
+			if _, err := stmt.ExecContext(ctx, localMinuteOfWeek(row.ms, s.loc), localDay(row.ms, s.loc), row.id); err != nil {
 				stmt.Close()
 				return err
 			}
@@ -170,12 +178,13 @@ func (s *Store) backfillLocalMinutes(ctx context.Context) error {
 		stmt.Close()
 	}
 	if len(imports) > 0 {
-		stmt, err := tx.PrepareContext(ctx, `UPDATE usage_import_hourly SET local_minute_of_week = ? WHERE id = ?`)
+		stmt, err := tx.PrepareContext(ctx, `UPDATE usage_import_hourly SET local_minute_of_week = ?, local_day = ? WHERE id = ?`)
 		if err != nil {
 			return err
 		}
 		for _, row := range imports {
-			if _, err := stmt.ExecContext(ctx, localMinuteOfWeek(row.ms+30*60*1000, s.loc), row.id); err != nil {
+			mid := row.ms + 30*60*1000
+			if _, err := stmt.ExecContext(ctx, localMinuteOfWeek(mid, s.loc), localDay(mid, s.loc), row.id); err != nil {
 				stmt.Close()
 				return err
 			}
@@ -193,17 +202,28 @@ func costRowExpression(alias, modelExpr string, rules []PricingTimeRule) string 
 	if len(rules) == 0 {
 		return base
 	}
+	ordered := make([]PricingTimeRule, 0, len(rules))
+	for _, rule := range rules {
+		if rule.StartDate != "" && rule.EndDate != "" {
+			ordered = append(ordered, rule)
+		}
+	}
+	for _, rule := range rules {
+		if rule.StartDate == "" || rule.EndDate == "" {
+			ordered = append(ordered, rule)
+		}
+	}
 	var b strings.Builder
 	b.WriteString("(")
 	b.WriteString(base)
 	b.WriteString(") * CASE")
-	for _, rule := range rules {
+	for _, rule := range ordered {
 		model := strings.ReplaceAll(rule.Model, "'", "''")
-		b.WriteString(" WHEN ")
-		b.WriteString(modelExpr)
-		b.WriteString(" = '")
-		b.WriteString(model)
-		b.WriteString("' AND ")
+		var parts []string
+		if rule.StartDate != "" && rule.EndDate != "" {
+			parts = append(parts, fmt.Sprintf("%s.local_day >= '%s' AND %s.local_day <= '%s'",
+				alias, strings.ReplaceAll(rule.StartDate, "'", "''"), alias, strings.ReplaceAll(rule.EndDate, "'", "''")))
+		}
 		minuteExpr := fmt.Sprintf("(%s.local_minute_of_week %% 1440)", alias)
 		var days []string
 		if rule.Weekdays != 127 {
@@ -216,12 +236,16 @@ func costRowExpression(alias, modelExpr string, rules []PricingTimeRule) string 
 				continue
 			}
 		}
-		var condition string
-		if rule.StartMinute < rule.EndMinute {
-			condition = fmt.Sprintf("%s >= %d AND %s < %d", minuteExpr, rule.StartMinute, minuteExpr, rule.EndMinute)
+		if rule.AllDay {
+			if len(days) > 0 {
+				parts = append(parts, fmt.Sprintf("(%s.local_minute_of_week / 1440) IN (%s)", alias, strings.Join(days, ",")))
+			}
+		} else if rule.StartMinute < rule.EndMinute {
+			condition := fmt.Sprintf("%s >= %d AND %s < %d", minuteExpr, rule.StartMinute, minuteExpr, rule.EndMinute)
 			if len(days) > 0 {
 				condition = fmt.Sprintf("(%s.local_minute_of_week / 1440) IN (%s) AND (%s)", alias, strings.Join(days, ","), condition)
 			}
+			parts = append(parts, condition)
 		} else {
 			late := fmt.Sprintf("%s >= %d", minuteExpr, rule.StartMinute)
 			early := fmt.Sprintf("%s < %d", minuteExpr, rule.EndMinute)
@@ -229,9 +253,17 @@ func costRowExpression(alias, modelExpr string, rules []PricingTimeRule) string 
 				late = fmt.Sprintf("(%s.local_minute_of_week / 1440) IN (%s) AND %s", alias, strings.Join(days, ","), late)
 				early = fmt.Sprintf("((%s.local_minute_of_week / 1440 + 6) %% 7) IN (%s) AND %s", alias, strings.Join(days, ","), early)
 			}
-			condition = fmt.Sprintf("(%s) OR (%s)", late, early)
+			parts = append(parts, fmt.Sprintf("((%s) OR (%s))", late, early))
 		}
-		b.WriteString("(")
+		condition := "1 = 1"
+		if len(parts) > 0 {
+			condition = strings.Join(parts, " AND ")
+		}
+		b.WriteString(" WHEN ")
+		b.WriteString(modelExpr)
+		b.WriteString(" = '")
+		b.WriteString(model)
+		b.WriteString("' AND (")
 		b.WriteString(condition)
 		b.WriteString(") THEN ")
 		b.WriteString(strconv.FormatFloat(rule.Multiplier, 'f', -1, 64))
