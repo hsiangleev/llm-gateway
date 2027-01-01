@@ -198,7 +198,7 @@ func (s *Store) backfillLocalMinutes(ctx context.Context) error {
 	return tx.Commit()
 }
 
-func pricingWeekdayCondition(alias string, weekdays int, previousDay bool) string {
+func pricingWeekdayCondition(alias string, weekdays int, previousDay, excludeHolidays bool) string {
 	if weekdays == 127 {
 		return "1 = 1"
 	}
@@ -209,11 +209,16 @@ func pricingWeekdayCondition(alias string, weekdays int, previousDay bool) strin
 		dayExpr = fmt.Sprintf("date(%s.local_day, '-1 day')", alias)
 	}
 	adjusted := fmt.Sprintf("(%s IN (SELECT day FROM pricing_holidays WHERE off_day = 0))", dayExpr)
+	holiday := fmt.Sprintf("(%s IN (SELECT day FROM pricing_holidays WHERE off_day = 1))", dayExpr)
+	exclude := "1 = 1"
+	if excludeHolidays {
+		exclude = fmt.Sprintf("(NOT %s)", holiday)
+	}
 	if weekdays == 62 {
-		return fmt.Sprintf("(%s OR %s IN (1,2,3,4,5))", adjusted, weekdayExpr)
+		return fmt.Sprintf("(%s AND (%s OR %s IN (1,2,3,4,5)))", exclude, adjusted, weekdayExpr)
 	}
 	if weekdays == 65 {
-		return fmt.Sprintf("(NOT %s AND %s IN (0,6))", adjusted, weekdayExpr)
+		return fmt.Sprintf("(%s AND NOT %s AND %s IN (0,6))", exclude, adjusted, weekdayExpr)
 	}
 	var days []string
 	for day := 0; day < 7; day++ {
@@ -225,9 +230,9 @@ func pricingWeekdayCondition(alias string, weekdays int, previousDay bool) strin
 		return "1 = 0"
 	}
 	if weekdays&62 != 0 {
-		return fmt.Sprintf("((NOT %s AND %s IN (%s)) OR %s)", adjusted, weekdayExpr, strings.Join(days, ","), adjusted)
+		return fmt.Sprintf("(%s AND ((NOT %s AND %s IN (%s)) OR %s))", exclude, adjusted, weekdayExpr, strings.Join(days, ","), adjusted)
 	}
-	return fmt.Sprintf("(NOT %s AND %s IN (%s))", adjusted, weekdayExpr, strings.Join(days, ","))
+	return fmt.Sprintf("(%s AND NOT %s AND %s IN (%s))", exclude, adjusted, weekdayExpr, strings.Join(days, ","))
 }
 
 func costRowExpression(alias, modelExpr string, rules []PricingTimeRule) string {
@@ -273,22 +278,23 @@ func costRowExpression(alias, modelExpr string, rules []PricingTimeRule) string 
 			parts = append(parts, fmt.Sprintf("%s.local_day IN (SELECT day FROM pricing_holidays WHERE off_day = 1)", alias))
 		}
 		minuteExpr := fmt.Sprintf("(%s.local_minute_of_week %% 1440)", alias)
+		excludeHolidays := rule.StartDate == "" && rule.EndDate == "" && !rule.Holiday
 		if rule.AllDay {
 			if !rule.Holiday {
-				parts = append(parts, pricingWeekdayCondition(alias, rule.Weekdays, false))
+				parts = append(parts, pricingWeekdayCondition(alias, rule.Weekdays, false, excludeHolidays))
 			}
 		} else if rule.StartMinute < rule.EndMinute {
 			condition := fmt.Sprintf("%s >= %d AND %s < %d", minuteExpr, rule.StartMinute, minuteExpr, rule.EndMinute)
 			if !rule.Holiday {
-				condition = fmt.Sprintf("(%s) AND (%s)", pricingWeekdayCondition(alias, rule.Weekdays, false), condition)
+				condition = fmt.Sprintf("(%s) AND (%s)", pricingWeekdayCondition(alias, rule.Weekdays, false, excludeHolidays), condition)
 			}
 			parts = append(parts, condition)
 		} else {
 			late := fmt.Sprintf("%s >= %d", minuteExpr, rule.StartMinute)
 			early := fmt.Sprintf("%s < %d", minuteExpr, rule.EndMinute)
 			if !rule.Holiday {
-				late = fmt.Sprintf("(%s) AND %s", pricingWeekdayCondition(alias, rule.Weekdays, false), late)
-				early = fmt.Sprintf("(%s) AND %s", pricingWeekdayCondition(alias, rule.Weekdays, true), early)
+				late = fmt.Sprintf("(%s) AND %s", pricingWeekdayCondition(alias, rule.Weekdays, false, excludeHolidays), late)
+				early = fmt.Sprintf("(%s) AND %s", pricingWeekdayCondition(alias, rule.Weekdays, true, excludeHolidays), early)
 			}
 			parts = append(parts, fmt.Sprintf("((%s) OR (%s))", late, early))
 		}

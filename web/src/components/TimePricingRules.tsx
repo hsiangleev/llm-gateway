@@ -36,7 +36,7 @@ const emptyForm: RuleForm = {
 
 const baseWeekdayOptions = [
   { value: 127, label: "每天" },
-  { value: 62, label: "工作日（周一至周五）" },
+  { value: 62, label: "工作日（不含法定节假日）" },
   { value: 65, label: "周末（周六、周日）" },
 ];
 
@@ -272,7 +272,7 @@ export function TimePricingRules() {
       <div className="pricing-hint">
         按请求开始时间在网关时区（{timezone}）匹配；导入的历史用量按小时桶中点估算。可同时配置夜间循环规则、周末规则、法定节假日规则和指定日期规则：
         指定日期规则优先于法定节假日规则，法定节假日规则优先于工作日/周末/每天规则，更具体的星期规则（如周末）优先于每天规则；相同日期范围和星期的规则时间段不能重叠。
-        法定节假日使用内置中国节假日日历（2025–2027），调休上班日按工作日处理。倍率 1 表示原价。
+        「工作日」不含法定节假日，但调休上班日算工作日；「周末」也不含法定节假日，调休上班日不算周末。法定节假日使用内置中国节假日日历（2025–2027）。倍率 1 表示原价。
       </div>
 
       {loadError && (
@@ -414,6 +414,7 @@ export function TimePricingRules() {
                   ))}
                 </select>
                 {form.holiday && <small>内置 2025–2027 年国务院公布的放假安排；调休上班日按工作日处理。</small>}
+                {!form.holiday && form.weekdays === 62 && <small>周一至周五，但排除法定节假日；调休上班日算工作日。</small>}
               </label>
               <label className="field">
                 <span>计费倍率</span>
