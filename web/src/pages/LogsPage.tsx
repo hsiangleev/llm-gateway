@@ -370,6 +370,10 @@ function RequestDetail({ log }: { log: RequestLog }) {
         <DetailItem label="上游模型" value={log.selected_upstream_model || "—"} mono />
         <DetailItem label="流式" value={log.is_stream ? "是" : "否"} />
         <DetailItem label="耗时" value={formatDuration(log.latency_ms)} />
+        <DetailItem
+          label="首 Token"
+          value={log.is_stream ? formatDuration(log.first_token_ms) : "—（非流式）"}
+        />
         <DetailItem label="客户端 IP" value={log.client_ip || "—"} mono />
         <DetailItem label="请求 / 响应字节" value={`${formatBytes(log.request_bytes)} / ${formatBytes(log.response_bytes)}`} />
         <DetailItem label="完成时间" value={formatDateTime(log.completed_at)} />

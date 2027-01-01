@@ -16,6 +16,7 @@ import (
 	"path"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-webauthn/webauthn/webauthn"
@@ -43,6 +44,8 @@ type Server struct {
 	// httptest servers on loopback addresses.
 	allowPrivateImageHosts bool
 	playgroundImage        *http.Client
+	pricingURL             string
+	pricingMu              sync.Mutex
 }
 
 func New(cfg config.Config, st *store.Store, cipher *secure.Cipher) (*Server, error) {
@@ -95,6 +98,7 @@ func New(cfg config.Config, st *store.Store, cipher *secure.Cipher) (*Server, er
 		srv.webauthn = manager
 	}
 	srv.playgroundImage = srv.newPlaygroundImageClient()
+	srv.pricingURL = defaultPricingURL
 	return srv, nil
 }
 
@@ -153,6 +157,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/usage-imports", s.active(s.handleUsageImportsList))
 	mux.Handle("POST /api/usage-imports/usage-badge", s.active(s.handleUsageImportCreate))
 	mux.Handle("DELETE /api/usage-imports/{id}", s.active(s.handleUsageImportDelete))
+	mux.Handle("GET /api/pricing", s.active(s.handlePricingStatus))
+	mux.Handle("POST /api/pricing/sync", s.active(s.handlePricingSync))
 	mux.Handle("GET /api/playground/image", s.active(s.handlePlaygroundImage))
 
 	mux.HandleFunc("/", s.handleStatic)

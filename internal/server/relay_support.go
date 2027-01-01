@@ -83,6 +83,19 @@ func (t *relayTrace) fail(statusCode int, status, code, message string) {
 	t.log.ErrorMessage = message
 }
 
+// markFirstToken records the time from the request start to the first
+// generated token. It is only called for streaming responses.
+func (t *relayTrace) markFirstToken() {
+	if t.log.FirstTokenMS != nil {
+		return
+	}
+	ms := time.Since(t.start).Milliseconds()
+	if ms < 0 {
+		ms = 0
+	}
+	t.log.FirstTokenMS = &ms
+}
+
 func (t *relayTrace) selectRoute(route *store.RelayRoute) {
 	t.log.SelectedChannelID = int64Ptr(route.ChannelID)
 	t.log.SelectedChannelName = route.ChannelName

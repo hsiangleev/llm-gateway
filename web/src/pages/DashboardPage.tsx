@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import {
   Activity,
+  Coins,
   Database,
   Image,
   MessageSquare,
   RefreshCw,
   ShieldCheck,
+  Timer,
   TrendingUp,
 } from "lucide-react";
 import {
@@ -19,6 +21,8 @@ import {
   cacheHitRate,
   cacheInputBreakdown,
   errorMessage,
+  formatCostUSD,
+  formatDuration,
   formatNumber,
   formatTokenCount,
   successRate,
@@ -48,6 +52,8 @@ function emptyTotals() {
     cached_tokens: 0,
     cache_write_tokens: 0,
     images: 0,
+    estimated_cost_usd: 0,
+    avg_first_token_ms: undefined as number | undefined,
   };
 }
 
@@ -150,7 +156,7 @@ export function DashboardPage() {
     <div className="page">
       <PageHeader
         title="总览"
-        description="请求、Token 与图片输出一目了然。统计只覆盖已完成的请求，按网关本地时区切分自然日。"
+        description="请求、Token、估算费用与首 Token 延迟一目了然。统计只覆盖已完成的请求，按网关本地时区切分自然日。"
         actions={
           <>
             <div className="segmented" role="group" aria-label="统计范围">
@@ -294,6 +300,22 @@ export function DashboardPage() {
               <div className="stat-value">{formatNumber(totals.images)}</div>
               <div className="stat-foot">按上游返回的图片条数统计</div>
             </div>
+            <div className="stat-card">
+              <div className="stat-icon green"><Coins size={19} /></div>
+              <div className="stat-label">估算费用</div>
+              <div className="stat-value" title={totals.estimated_cost_usd > 0 ? `$${totals.estimated_cost_usd.toFixed(6)} USD` : undefined}>
+                {formatCostUSD(totals.estimated_cost_usd)}
+              </div>
+              <div className="stat-foot">按 models.dev 参考价估算 · 非实际账单</div>
+            </div>
+            <div className="stat-card">
+              <div className="stat-icon violet"><Timer size={19} /></div>
+              <div className="stat-label">平均首 Token</div>
+              <div className="stat-value">
+                {totals.avg_first_token_ms !== undefined ? formatDuration(totals.avg_first_token_ms) : "—"}
+              </div>
+              <div className="stat-foot">仅统计已收到首个 Token 的流式对话请求</div>
+            </div>
           </section>
 
           <section className="panel trend-panel">
@@ -371,6 +393,7 @@ function BreakdownTable({
                 <th className="num">成功率</th>
                 <th className="num">Token</th>
                 <th className="num">缓存率</th>
+                <th className="num">费用</th>
                 <th className="num">图片</th>
               </tr>
             </thead>
@@ -392,6 +415,9 @@ function BreakdownTable({
                     title={`缓存读取 ${formatNumber(rowCache.cacheRead)} / (未缓存输入 ${formatNumber(rowCache.uncachedInput)} + 缓存读取 ${formatNumber(rowCache.cacheRead)} + 缓存写入 ${formatNumber(rowCache.cacheWrite)})`}
                   >
                     {cacheHitRate(row)}
+                  </td>
+                  <td className="num" title={row.estimated_cost_usd > 0 ? `$${row.estimated_cost_usd.toFixed(6)} USD` : undefined}>
+                    {formatCostUSD(row.estimated_cost_usd)}
                   </td>
                   <td className="num">{formatNumber(row.images)}</td>
                 </tr>
@@ -426,6 +452,8 @@ function ModelBreakdown({ rows, total }: { rows: StatByModel[]; total: number })
                 <th>接口</th>
                 <th className="num">请求</th>
                 <th className="num">Token</th>
+                <th className="num">首 Token</th>
+                <th className="num">费用</th>
                 <th className="num">图片</th>
               </tr>
             </thead>
@@ -449,6 +477,12 @@ function ModelBreakdown({ rows, total }: { rows: StatByModel[]; total: number })
                   <td className="num">{formatNumber(row.requests)}</td>
                   <td className="num" title={`${formatNumber(row.total_tokens)} tokens`}>
                     {formatTokenCount(row.total_tokens)}
+                  </td>
+                  <td className="num">
+                    {row.avg_first_token_ms !== undefined ? formatDuration(row.avg_first_token_ms) : "—"}
+                  </td>
+                  <td className="num" title={row.estimated_cost_usd > 0 ? `$${row.estimated_cost_usd.toFixed(6)} USD` : undefined}>
+                    {formatCostUSD(row.estimated_cost_usd)}
                   </td>
                   <td className="num">{formatNumber(row.images)}</td>
                 </tr>

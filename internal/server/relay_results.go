@@ -2,7 +2,9 @@ package server
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -64,7 +66,7 @@ func (s *Server) relayBufferedSuccess(w http.ResponseWriter, r *http.Request, tr
 
 func (s *Server) relayStreamSuccess(w http.ResponseWriter, r *http.Request, tr *relayTrace,
 	route *store.RelayRoute, started time.Time, resp *http.Response) {
-	written, usage, streamFailure, err, writeFailed := proxySSE(w, resp)
+	written, usage, streamFailure, err, writeFailed := proxySSE(w, resp, tr.markFirstToken)
 	_ = resp.Body.Close()
 	tr.applyUsage(usage)
 	tr.log.ResponseBytes = written
@@ -92,16 +94,23 @@ func (s *Server) relayStreamSuccess(w http.ResponseWriter, r *http.Request, tr *
 }
 
 // proxySSE relays every byte line-by-line while extracting usage from data:
-// events. Headers must not have been written yet.
-func proxySSE(w http.ResponseWriter, resp *http.Response) (written int64, usage *usageInfo, streamFailure *upstreamStreamFailure, err error, writeFailed bool) {
+// events. Headers must not have been written yet. onFirstToken is called once
+// when the first non-empty generated content arrives (role-only and usage-only
+// chunks are ignored).
+func proxySSE(w http.ResponseWriter, resp *http.Response, onFirstToken func()) (written int64, usage *usageInfo, streamFailure *upstreamStreamFailure, err error, writeFailed bool) {
 	copyResponseHeaders(w.Header(), resp.Header, true)
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(resp.StatusCode)
 	flusher, _ := w.(http.Flusher)
 	reader := bufio.NewReader(resp.Body)
+	firstTokenSeen := false
 	for {
 		line, readErr := reader.ReadBytes('\n')
 		if len(line) > 0 {
+			if !firstTokenSeen && onFirstToken != nil && sseLineHasToken(line) {
+				firstTokenSeen = true
+				onFirstToken()
+			}
 			if u := usageFromSSELine(line); u != nil {
 				usage = u
 			}
@@ -124,6 +133,57 @@ func proxySSE(w http.ResponseWriter, resp *http.Response) (written int64, usage 
 			return written, usage, streamFailure, readErr, false
 		}
 	}
+}
+
+// sseLineHasToken reports whether an SSE data line carries generated output.
+// Streaming providers often emit an initial delta with only a role, and a
+// final usage-only chunk with empty choices; neither counts as a token.
+func sseLineHasToken(line []byte) bool {
+	trimmed := bytes.TrimSpace(line)
+	if !bytes.HasPrefix(trimmed, []byte("data:")) {
+		return false
+	}
+	payload := bytes.TrimSpace(trimmed[len("data:"):])
+	if len(payload) == 0 || bytes.Equal(payload, []byte("[DONE]")) {
+		return false
+	}
+	var chunk struct {
+		Choices []struct {
+			Delta   map[string]json.RawMessage `json:"delta"`
+			Message map[string]json.RawMessage `json:"message"`
+			Text    string                     `json:"text"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(payload, &chunk); err != nil {
+		return bytes.Contains(payload, []byte(`"content"`)) ||
+			bytes.Contains(payload, []byte(`"reasoning_content"`)) ||
+			bytes.Contains(payload, []byte(`"tool_calls"`))
+	}
+	for _, choice := range chunk.Choices {
+		if choice.Text != "" {
+			return true
+		}
+		for _, fields := range []map[string]json.RawMessage{choice.Delta, choice.Message} {
+			for _, key := range []string{"content", "reasoning_content", "reasoning", "tool_calls", "function_call"} {
+				if raw, ok := fields[key]; ok && jsonValueNonEmpty(raw) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func jsonValueNonEmpty(raw json.RawMessage) bool {
+	value := bytes.TrimSpace(raw)
+	if len(value) == 0 {
+		return false
+	}
+	switch string(value) {
+	case "null", `""`, "[]", "{}":
+		return false
+	}
+	return true
 }
 
 // relayUpstreamFailure handles any non-2xx upstream response. It returns true

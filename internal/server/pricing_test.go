@@ -1,0 +1,151 @@
+package server
+
+import (
+	"encoding/json"
+	"io"
+	"math"
+	"net/http"
+	"testing"
+	"time"
+
+	"llm-gateway/internal/store"
+)
+
+func TestModelPricingSyncAndCostEstimate(t *testing.T) {
+	f := newTestFixture(t, nil)
+	_ = f.initialAdminSetup()
+
+	pricingBody := map[string]any{
+		"deepseek": map[string]any{
+			"id": "deepseek",
+			"models": map[string]any{
+				"deepseek-v4-flash": map[string]any{
+					"id": "deepseek-v4-flash", "name": "DeepSeek V4 Flash",
+					"cost": map[string]any{"input": 0.15, "output": 0.6, "cache_read": 0.003},
+				},
+			},
+		},
+		"opencode-go": map[string]any{
+			"id": "opencode-go",
+			"models": map[string]any{
+				"deepseek-v4-flash": map[string]any{
+					"id": "deepseek-v4-flash", "name": "DeepSeek V4 Flash via OpenCode Go",
+					"cost": map[string]any{"input": 1.0, "output": 4.0, "cache_read": 0.02, "cache_write": 0.0},
+				},
+			},
+		},
+	}
+	pricingUpstream := newTestUpstream(t, func(w http.ResponseWriter, r *http.Request, _ []byte) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(pricingBody)
+	})
+
+	chatUpstream := newTestUpstream(t, func(w http.ResponseWriter, r *http.Request, _ []byte) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"chatcmpl-cost","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1000,"completion_tokens":100,"total_tokens":1100,"prompt_tokens_details":{"cached_tokens":400}}}`)
+	})
+	channel := f.createChannel("opencode-go", chatUpstream.server.URL+"/v1", upstreamKey, true, true)
+	f.createRoute("deepseek-v4-flash", store.CapabilityChat, "deepseek-v4-flash", channel.ID, 100)
+	key := f.createAPIKey("cost-key")
+
+	f.server.pricingURL = pricingUpstream.server.URL
+	status, data, _ := f.do(http.MethodPost, "/api/pricing/sync", nil, "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("pricing sync status %d: %s", status, data)
+	}
+	pricing := decodeBody[pricingStatusResponse](t, data)
+	if pricing.Source != "models.dev" || pricing.ProviderCount != 2 || pricing.ModelCount != 1 || pricing.Currency != "USD" || pricing.SyncedAt == 0 || pricing.Status != "ok" {
+		t.Fatalf("unexpected pricing status: %+v", pricing)
+	}
+	if len(pricing.UnpricedModels) != 0 {
+		t.Fatalf("expected no unpriced models before requests, got %+v", pricing.UnpricedModels)
+	}
+
+	// Real gateway request: prompt 1000 (cached 400), completion 100.
+	// opencode-go is selected because the channel name matches that provider:
+	// 600*1 + 400*0.02 + 100*4 = 1008 / 1e6 = 0.001008 USD.
+	reqBody := []byte(`{"model":"deepseek-v4-flash","messages":[{"role":"user","content":"hi"}]}`)
+	status, data, headers := f.do(http.MethodPost, "/v1/chat/completions", reqBody, "application/json",
+		map[string]string{"Authorization": "Bearer " + key.Secret})
+	if status != http.StatusOK {
+		t.Fatalf("chat request status %d: %s", status, data)
+	}
+	_, detail := f.waitForRequestLog(headers.Get("X-Request-Id"))
+	if detail.FirstTokenMS != nil {
+		t.Fatalf("non-stream request should not have first_token_ms: %+v", detail)
+	}
+	checkStatsCost := func(path string, want float64) store.StatsResult {
+		t.Helper()
+		status, data, _ := f.do(http.MethodGet, path, nil, "", nil)
+		if status != http.StatusOK {
+			t.Fatalf("stats %s status %d: %s", path, status, data)
+		}
+		stats := decodeBody[store.StatsResult](t, data)
+		if math.Abs(stats.Totals.EstimatedCostUSD-want) > 1e-9 {
+			t.Fatalf("stats %s total cost = %.9f, want %.9f (%+v)", path, stats.Totals.EstimatedCostUSD, want, stats.Totals)
+		}
+		if len(stats.ByModel) != 1 || math.Abs(stats.ByModel[0].EstimatedCostUSD-want) > 1e-9 {
+			t.Fatalf("stats %s by-model cost = %+v, want %.9f", path, stats.ByModel, want)
+		}
+		return stats
+	}
+	stats := checkStatsCost("/api/stats?days=7", 0.001008)
+	var seriesCost float64
+	for _, point := range stats.Series {
+		seriesCost += point.EstimatedCostUSD
+	}
+	if math.Abs(seriesCost-0.001008) > 1e-9 {
+		t.Fatalf("series cost sum = %.9f, want 0.001008", seriesCost)
+	}
+
+	// Imported history uses the same resolved model price.
+	today := time.Now().In(f.cfg.Timezone).Format("2006-01-02")
+	archive := buildUsageBadgeZip(t, today, []usageBadgeRow{{
+		Date: today, SessionID: "import-cost",
+		Routes: map[string]usageBadgeRoute{
+			"company|deepseek-v4-flash": {
+				Provider: "company", Model: "deepseek-v4-flash", Input: 600, CacheRead: 400, Output: 100,
+				Requests: 1, Hourly: testHourlyBucket(600, 400, 100, 1),
+			},
+		},
+	}})
+	status, data, _ = f.do(http.MethodPost, "/api/usage-imports/usage-badge?filename=cost.zip", archive, "application/zip", nil)
+	if status != http.StatusCreated {
+		t.Fatalf("import status %d: %s", status, data)
+	}
+	combined := checkStatsCost("/api/stats?days=7", 0.002016)
+	if math.Abs(combined.Imported.EstimatedCostUSD-0.001008) > 1e-9 {
+		t.Fatalf("imported cost = %.9f, want 0.001008", combined.Imported.EstimatedCostUSD)
+	}
+
+	// A failed sync keeps the existing snapshot and records the error.
+	broken := newTestUpstream(t, func(w http.ResponseWriter, r *http.Request, _ []byte) {
+		http.Error(w, "upstream down", http.StatusInternalServerError)
+	})
+	f.server.pricingURL = broken.server.URL
+	status, data, _ = f.do(http.MethodPost, "/api/pricing/sync", nil, "", nil)
+	if status != http.StatusBadGateway || testErrorCode(t, data) != "pricing_sync_failed" {
+		t.Fatalf("failed sync status=%d body=%s", status, data)
+	}
+	status, data, _ = f.do(http.MethodGet, "/api/pricing", nil, "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("pricing status after failed sync %d: %s", status, data)
+	}
+	after := decodeBody[pricingStatusResponse](t, data)
+	if after.SyncedAt != pricing.SyncedAt || after.Error == "" || after.Status != "error" {
+		t.Fatalf("failed sync should preserve snapshot and record error: before=%+v after=%+v", pricing, after)
+	}
+	checkStatsCost("/api/stats?days=7", 0.002016)
+
+	// Unmatched models are reported without guessing a price.
+	unmatched := buildUsageBadgeZip(t, today, testSingleRouteRows(today, "unknown", 1, 100, 0, 10))
+	status, data, _ = f.do(http.MethodPost, "/api/usage-imports/usage-badge?filename=unmatched.zip", unmatched, "application/zip", nil)
+	if status != http.StatusCreated {
+		t.Fatalf("unmatched import status %d: %s", status, data)
+	}
+	status, data, _ = f.do(http.MethodGet, "/api/pricing", nil, "", nil)
+	after = decodeBody[pricingStatusResponse](t, data)
+	if len(after.UnpricedModels) != 1 || after.UnpricedModels[0] != "model-x" {
+		t.Fatalf("expected model-x in unpriced list, got %+v", after.UnpricedModels)
+	}
+}

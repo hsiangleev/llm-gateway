@@ -1,0 +1,329 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"math"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+
+	"llm-gateway/internal/store"
+)
+
+const (
+	defaultPricingURL = "https://models.dev/api.json"
+	pricingSource     = "models.dev"
+	pricingMaxBody    = 64 << 20
+	pricingMaxAge     = 24 * time.Hour
+	pricingSyncEvery  = 6 * time.Hour
+)
+
+var defaultPricingProviders = []string{
+	"opencode-go", "deepseek", "openai", "anthropic", "google", "alibaba",
+	"zhipuai", "moonshotai", "volcengine", "openrouter", "opencode",
+}
+
+type modelsDevProvider struct {
+	ID     string                    `json:"id"`
+	Name   string                    `json:"name"`
+	Models map[string]modelsDevModel `json:"models"`
+}
+
+type modelsDevModel struct {
+	ID   string         `json:"id"`
+	Name string         `json:"name"`
+	Cost *modelsDevCost `json:"cost"`
+}
+
+type modelsDevCost struct {
+	Input      *float64 `json:"input"`
+	Output     *float64 `json:"output"`
+	CacheRead  *float64 `json:"cache_read"`
+	CacheWrite *float64 `json:"cache_write"`
+}
+
+// StartPricingSync refreshes the models.dev reference price snapshot in the
+// background. Failures keep the previous snapshot and are visible in the
+// settings status.
+func (s *Server) StartPricingSync(ctx context.Context) {
+	go func() {
+		s.syncPricingIfStale(ctx, pricingMaxAge)
+		ticker := time.NewTicker(pricingSyncEvery)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				s.syncPricingIfStale(ctx, pricingMaxAge)
+			}
+		}
+	}()
+}
+
+func (s *Server) syncPricingIfStale(ctx context.Context, maxAge time.Duration) {
+	meta, err := s.store.GetPricingMeta(ctx)
+	if err != nil {
+		slog.Warn("read pricing status failed", "error", err)
+		return
+	}
+	if meta != nil && meta.SyncedAt > 0 && time.Since(time.UnixMilli(meta.SyncedAt)) < maxAge {
+		return
+	}
+	syncCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	if err := s.SyncPricing(syncCtx); err != nil {
+		slog.Warn("sync model pricing failed", "error", err)
+	}
+}
+
+func (s *Server) SyncPricing(ctx context.Context) error {
+	s.pricingMu.Lock()
+	defer s.pricingMu.Unlock()
+	entries, providers, err := s.fetchModelsDevPrices(ctx)
+	if err != nil {
+		s.recordPricingError(err)
+		return err
+	}
+	channels, err := s.store.ListChannels(ctx)
+	if err != nil {
+		s.recordPricingError(err)
+		return err
+	}
+	resolved := resolveModelPrices(entries, pricingProviderOrder(providers, channels))
+	if len(resolved) == 0 {
+		err = errors.New("models.dev 没有返回可用的价格数据")
+		s.recordPricingError(err)
+		return err
+	}
+	now := time.Now().UnixMilli()
+	meta := store.PricingMeta{
+		Source: pricingSource, SourceURL: s.pricingURL, SyncedAt: now,
+		ProviderCount: len(providers), ModelCount: len(resolved), Status: "ok",
+	}
+	if err := s.store.ReplacePricing(ctx, entries, resolved, meta); err != nil {
+		s.recordPricingError(err)
+		return err
+	}
+	slog.Info("model pricing synced", "source", pricingSource, "providers", len(providers),
+		"models", len(resolved), "entries", len(entries))
+	return nil
+}
+
+func (s *Server) recordPricingError(err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if saveErr := s.store.SetPricingError(ctx, err.Error()); saveErr != nil {
+		slog.Warn("record pricing error failed", "error", saveErr)
+	}
+}
+
+func (s *Server) fetchModelsDevPrices(ctx context.Context) ([]store.ModelPrice, []string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.pricingURL, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	req.Header.Set("User-Agent", "llm-gateway/"+Version)
+	req.Header.Set("Accept", "application/json")
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, nil, fmt.Errorf("models.dev 返回 HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, pricingMaxBody+1))
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(body) > pricingMaxBody {
+		return nil, nil, errors.New("models.dev 返回内容过大")
+	}
+	var payload map[string]modelsDevProvider
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, nil, fmt.Errorf("解析 models.dev 数据失败: %w", err)
+	}
+	entries := make([]store.ModelPrice, 0)
+	providerSet := make(map[string]struct{})
+	for providerKey, provider := range payload {
+		key := strings.ToLower(strings.TrimSpace(providerKey))
+		if key == "" {
+			continue
+		}
+		for modelKey, model := range provider.Models {
+			if model.Cost == nil || model.Cost.Input == nil || model.Cost.Output == nil {
+				continue
+			}
+			input, output := *model.Cost.Input, *model.Cost.Output
+			if !validPrice(input) || !validPrice(output) {
+				continue
+			}
+			name := strings.TrimSpace(model.ID)
+			if name == "" {
+				name = strings.TrimSpace(modelKey)
+			}
+			if name == "" {
+				continue
+			}
+			display := strings.TrimSpace(model.Name)
+			if display == "" {
+				display = name
+			}
+			entry := store.ModelPrice{
+				Provider: key, Model: name, DisplayName: display,
+				InputPerMillion: input, OutputPerMillion: output, Currency: "USD",
+			}
+			if model.Cost.CacheRead != nil && validPrice(*model.Cost.CacheRead) {
+				v := *model.Cost.CacheRead
+				entry.CacheReadPerMillion = &v
+			}
+			if model.Cost.CacheWrite != nil && validPrice(*model.Cost.CacheWrite) {
+				v := *model.Cost.CacheWrite
+				entry.CacheWritePerMillion = &v
+			}
+			entries = append(entries, entry)
+			providerSet[key] = struct{}{}
+		}
+	}
+	providers := make([]string, 0, len(providerSet))
+	for provider := range providerSet {
+		providers = append(providers, provider)
+	}
+	sort.Strings(providers)
+	if len(entries) == 0 {
+		return nil, nil, errors.New("models.dev 没有返回可用的价格数据")
+	}
+	return entries, providers, nil
+}
+
+func validPrice(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0 && v <= 1_000_000
+}
+
+func pricingProviderOrder(providers []string, channels []store.Channel) []string {
+	known := make(map[string]bool, len(providers))
+	for _, provider := range providers {
+		known[provider] = true
+	}
+	order := make([]string, 0, len(providers))
+	seen := make(map[string]bool, len(providers))
+	add := func(provider string) {
+		if known[provider] && !seen[provider] {
+			seen[provider] = true
+			order = append(order, provider)
+		}
+	}
+	for _, channel := range channels {
+		haystack := strings.ToLower(channel.Name + " " + channel.BaseURL)
+		for _, provider := range providers {
+			if len(provider) >= 3 && strings.Contains(haystack, provider) {
+				add(provider)
+			}
+		}
+	}
+	for _, provider := range defaultPricingProviders {
+		add(provider)
+	}
+	for _, provider := range providers {
+		add(provider)
+	}
+	return order
+}
+
+func resolveModelPrices(entries []store.ModelPrice, providerOrder []string) []store.ResolvedModelPrice {
+	rank := make(map[string]int, len(providerOrder))
+	for i, provider := range providerOrder {
+		rank[provider] = i
+	}
+	byModel := make(map[string][]store.ModelPrice)
+	for _, entry := range entries {
+		byModel[entry.Model] = append(byModel[entry.Model], entry)
+	}
+	models := make([]string, 0, len(byModel))
+	for model := range byModel {
+		models = append(models, model)
+	}
+	sort.Strings(models)
+	resolved := make([]store.ResolvedModelPrice, 0, len(models))
+	for _, model := range models {
+		candidates := byModel[model]
+		sort.SliceStable(candidates, func(i, j int) bool {
+			ri, iok := rank[candidates[i].Provider]
+			rj, jok := rank[candidates[j].Provider]
+			if iok && jok && ri != rj {
+				return ri < rj
+			}
+			if iok != jok {
+				return iok
+			}
+			return candidates[i].Provider < candidates[j].Provider
+		})
+		chosen := candidates[0]
+		cacheRead := chosen.InputPerMillion
+		if chosen.CacheReadPerMillion != nil {
+			cacheRead = *chosen.CacheReadPerMillion
+		}
+		cacheWrite := 0.0
+		if chosen.CacheWritePerMillion != nil {
+			cacheWrite = *chosen.CacheWritePerMillion
+		}
+		resolved = append(resolved, store.ResolvedModelPrice{
+			Model: model, Provider: chosen.Provider, DisplayName: chosen.DisplayName,
+			InputPerMillion: chosen.InputPerMillion, OutputPerMillion: chosen.OutputPerMillion,
+			CacheReadPerMillion: cacheRead, CacheWritePerMillion: cacheWrite, Currency: "USD",
+		})
+	}
+	return resolved
+}
+
+type pricingStatusResponse struct {
+	store.PricingMeta
+	Currency       string   `json:"currency"`
+	UnpricedModels []string `json:"unpriced_models"`
+}
+
+func (s *Server) pricingStatus(ctx context.Context) (*pricingStatusResponse, error) {
+	meta, err := s.store.GetPricingMeta(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if meta == nil {
+		meta = &store.PricingMeta{Source: pricingSource, SourceURL: s.pricingURL}
+	}
+	unpriced, err := s.store.ListUnpricedModels(ctx, 30)
+	if err != nil {
+		return nil, err
+	}
+	return &pricingStatusResponse{PricingMeta: *meta, Currency: "USD", UnpricedModels: unpriced}, nil
+}
+
+func (s *Server) handlePricingStatus(w http.ResponseWriter, r *http.Request, _ *store.Session) {
+	status, err := s.pricingStatus(r.Context())
+	if err != nil {
+		writeServerError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
+}
+
+func (s *Server) handlePricingSync(w http.ResponseWriter, r *http.Request, _ *store.Session) {
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	defer cancel()
+	if err := s.SyncPricing(ctx); err != nil {
+		writeError(w, http.StatusBadGateway, "pricing_sync_failed", "同步模型价格失败："+err.Error())
+		return
+	}
+	status, err := s.pricingStatus(ctx)
+	if err != nil {
+		writeServerError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
+}

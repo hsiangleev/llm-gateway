@@ -90,6 +90,7 @@ export interface RequestLog {
   error_code: string;
   error_message: string;
   latency_ms: number;
+  first_token_ms?: number;
   is_stream: boolean;
   prompt_tokens?: number;
   completion_tokens?: number;
@@ -124,6 +125,20 @@ export interface StatValues {
   cached_tokens: number;
   cache_write_tokens: number;
   images: number;
+  estimated_cost_usd: number;
+  avg_first_token_ms?: number;
+}
+
+export interface PricingStatus {
+  source: string;
+  source_url: string;
+  synced_at: number;
+  provider_count: number;
+  model_count: number;
+  status: string;
+  error: string;
+  currency: string;
+  unpriced_models: string[];
 }
 
 export interface StatSeries extends StatValues {

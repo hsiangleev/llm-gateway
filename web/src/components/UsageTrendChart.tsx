@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import type { StatSeries } from "../api";
-import { cacheHitPercent, formatDayLabel, formatNumber, formatTokenCount } from "../utils";
+import { cacheHitPercent, formatCostUSD, formatDayLabel, formatNumber, formatTokenCount } from "../utils";
 
-type MetricKey = "tokens" | "requests" | "cache";
+type MetricKey = "tokens" | "requests" | "cache" | "cost";
 
-const metricOrder: MetricKey[] = ["tokens", "requests", "cache"];
+const metricOrder: MetricKey[] = ["tokens", "requests", "cache", "cost"];
 const metricMeta: Record<MetricKey, { label: string; color: string; dashed?: boolean }> = {
   tokens: { label: "Token 总量", color: "#16a34a" },
   requests: { label: "请求数", color: "#7c3aed" },
   cache: { label: "缓存命中率", color: "#f59e0b", dashed: true },
+  cost: { label: "估算费用", color: "#0284c7" },
 };
 
 const CHART_WIDTH = 960;
@@ -82,6 +83,8 @@ function metricValue(metric: MetricKey, point: StatSeries): number | null {
       // A bucket without input has a 0% hit rate so the line stays continuous
       // instead of leaving gaps between active hours/months.
       return cacheHitPercent(point) ?? 0;
+    case "cost":
+      return point.estimated_cost_usd ?? 0;
   }
 }
 
@@ -93,6 +96,8 @@ function formatMetric(metric: MetricKey, value: number): string {
       return formatNumber(value);
     case "cache":
       return `${value.toFixed(1)}%`;
+    case "cost":
+      return formatCostUSD(value);
   }
 }
 
@@ -103,7 +108,7 @@ function bucketLabel(day: string, granularity: string): string {
 }
 
 export function UsageTrendChart({ series, granularity }: { series: StatSeries[]; granularity: string }) {
-  const [visible, setVisible] = useState<Record<MetricKey, boolean>>({ tokens: true, requests: true, cache: true });
+  const [visible, setVisible] = useState<Record<MetricKey, boolean>>({ tokens: true, requests: true, cache: true, cost: true });
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const plotW = CHART_WIDTH - PAD_LEFT - PAD_RIGHT;
   const plotH = CHART_HEIGHT - PAD_TOP - PAD_BOTTOM;
@@ -122,12 +127,13 @@ export function UsageTrendChart({ series, granularity }: { series: StatSeries[];
         100,
         ...series.map((point) => cacheHitPercent(point) ?? 0),
       ),
+      cost: Math.max(1e-9, ...series.map((point) => point.estimated_cost_usd ?? 0)),
     }),
     [series],
   );
 
   const yFor = (metric: MetricKey, value: number) =>
-    PAD_TOP + plotH - (Math.min(value, maxima[metric]) / Math.max(1, maxima[metric])) * plotH;
+    PAD_TOP + plotH - (Math.min(value, maxima[metric]) / Math.max(1e-9, maxima[metric])) * plotH;
 
   const paths = useMemo(() => {
     const result: Partial<Record<MetricKey, string>> = {};
@@ -137,7 +143,7 @@ export function UsageTrendChart({ series, granularity }: { series: StatSeries[];
         const value = metricValue(metric, point);
         if (value === null) return;
         const x = series.length > 1 ? PAD_LEFT + step * index : PAD_LEFT + plotW / 2;
-        const y = PAD_TOP + plotH - (Math.min(value, maxima[metric]) / Math.max(1, maxima[metric])) * plotH;
+        const y = PAD_TOP + plotH - (Math.min(value, maxima[metric]) / Math.max(1e-9, maxima[metric])) * plotH;
         points.push({ x, y });
       });
       result[metric] = smoothPath(points);
@@ -171,7 +177,7 @@ export function UsageTrendChart({ series, granularity }: { series: StatSeries[];
           <button
             type="button"
             className="trend-show-all"
-            onClick={() => setVisible({ tokens: true, requests: true, cache: true })}
+            onClick={() => setVisible({ tokens: true, requests: true, cache: true, cost: true })}
           >
             全部显示
           </button>
@@ -181,7 +187,7 @@ export function UsageTrendChart({ series, granularity }: { series: StatSeries[];
         <svg
           viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
           role="img"
-          aria-label="Token 总量、请求数和缓存命中率趋势图"
+          aria-label="Token 总量、请求数、缓存命中率和估算费用趋势图"
           onMouseLeave={() => setHoverIndex(null)}
         >
           {[0, 1, 2, 3].map((line) => {

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"time"
 )
 
@@ -13,15 +14,19 @@ const (
 )
 
 type StatValues struct {
-	Requests         int64 `json:"requests"`
-	Success          int64 `json:"success"`
-	Failed           int64 `json:"failed"`
-	PromptTokens     int64 `json:"prompt_tokens"`
-	CompletionTokens int64 `json:"completion_tokens"`
-	TotalTokens      int64 `json:"total_tokens"`
-	CachedTokens     int64 `json:"cached_tokens"`
-	CacheWriteTokens int64 `json:"cache_write_tokens"`
-	Images           int64 `json:"images"`
+	Requests         int64    `json:"requests"`
+	Success          int64    `json:"success"`
+	Failed           int64    `json:"failed"`
+	PromptTokens     int64    `json:"prompt_tokens"`
+	CompletionTokens int64    `json:"completion_tokens"`
+	TotalTokens      int64    `json:"total_tokens"`
+	CachedTokens     int64    `json:"cached_tokens"`
+	CacheWriteTokens int64    `json:"cache_write_tokens"`
+	Images           int64    `json:"images"`
+	EstimatedCostUSD float64  `json:"estimated_cost_usd"`
+	AvgFirstTokenMS  *float64 `json:"avg_first_token_ms,omitempty"`
+	firstTokenSum    int64
+	firstTokenCount  int64
 }
 
 type StatSeries struct {
@@ -59,15 +64,59 @@ type StatsResult struct {
 	ByEndpoint  []StatByEndpoint `json:"by_endpoint"`
 }
 
-const statValueSelect = `COUNT(*),
-	COALESCE(SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END), 0),
-	COALESCE(SUM(CASE WHEN status IN ('error', 'canceled') THEN 1 ELSE 0 END), 0),
-	COALESCE(SUM(COALESCE(prompt_tokens, 0)), 0),
-	COALESCE(SUM(COALESCE(completion_tokens, 0)), 0),
-	COALESCE(SUM(COALESCE(total_tokens, 0)), 0),
-	COALESCE(SUM(COALESCE(cached_tokens, 0)), 0),
-	COALESCE(SUM(COALESCE(cache_write_tokens, 0)), 0),
-	COALESCE(SUM(COALESCE(image_count, 0)), 0)`
+func costExpression(alias string) string {
+	return fmt.Sprintf(`COALESCE(SUM(
+		(MAX(COALESCE(%[1]s.prompt_tokens, 0) - COALESCE(%[1]s.cached_tokens, 0), 0) * COALESCE(p.input_per_million, 0)
+		+ COALESCE(%[1]s.cached_tokens, 0) * COALESCE(p.cache_read_per_million, 0)
+		+ COALESCE(%[1]s.cache_write_tokens, 0) * COALESCE(p.cache_write_per_million, 0)
+		+ COALESCE(%[1]s.completion_tokens, 0) * COALESCE(p.output_per_million, 0)) / 1000000.0), 0)`, alias)
+}
+
+func statValueSelect(alias string) string {
+	return fmt.Sprintf(`COUNT(*),
+	COALESCE(SUM(CASE WHEN %[1]s.status = 'success' THEN 1 ELSE 0 END), 0),
+	COALESCE(SUM(CASE WHEN %[1]s.status IN ('error', 'canceled') THEN 1 ELSE 0 END), 0),
+	COALESCE(SUM(COALESCE(%[1]s.prompt_tokens, 0)), 0),
+	COALESCE(SUM(COALESCE(%[1]s.completion_tokens, 0)), 0),
+	COALESCE(SUM(COALESCE(%[1]s.total_tokens, 0)), 0),
+	COALESCE(SUM(COALESCE(%[1]s.cached_tokens, 0)), 0),
+	COALESCE(SUM(COALESCE(%[1]s.cache_write_tokens, 0)), 0),
+	COALESCE(SUM(COALESCE(%[1]s.image_count, 0)), 0),
+	COALESCE(SUM(COALESCE(%[1]s.first_token_ms, 0)), 0),
+	COALESCE(SUM(CASE WHEN %[1]s.first_token_ms IS NOT NULL THEN 1 ELSE 0 END), 0),
+	%[2]s`, alias, costExpression(alias))
+}
+
+func statScanDest(v *StatValues) []any {
+	return []any{&v.Requests, &v.Success, &v.Failed, &v.PromptTokens, &v.CompletionTokens, &v.TotalTokens,
+		&v.CachedTokens, &v.CacheWriteTokens, &v.Images, &v.firstTokenSum, &v.firstTokenCount, &v.EstimatedCostUSD}
+}
+
+func finalizeStatValues(v *StatValues) {
+	if v.firstTokenCount > 0 {
+		avg := float64(v.firstTokenSum) / float64(v.firstTokenCount)
+		v.AvgFirstTokenMS = &avg
+	} else {
+		v.AvgFirstTokenMS = nil
+	}
+}
+
+func finalizeStatsResult(res *StatsResult) {
+	finalizeStatValues(&res.Totals)
+	finalizeStatValues(&res.Imported)
+	for i := range res.Series {
+		finalizeStatValues(&res.Series[i].StatValues)
+	}
+	for i := range res.ByKey {
+		finalizeStatValues(&res.ByKey[i].StatValues)
+	}
+	for i := range res.ByModel {
+		finalizeStatValues(&res.ByModel[i].StatValues)
+	}
+	for i := range res.ByEndpoint {
+		finalizeStatValues(&res.ByEndpoint[i].StatValues)
+	}
+}
 
 func (s *Store) GetStats(ctx context.Context, fromMS, toMS int64, days []string) (*StatsResult, error) {
 	return s.GetStatsSeries(ctx, fromMS, toMS, days, StatsGranularityDay)
@@ -86,10 +135,10 @@ func (s *Store) GetStatsSeries(ctx context.Context, fromMS, toMS int64, keys []s
 		FromMS: fromMS, ToMS: toMS, Granularity: granularity,
 		Series: series, ByKey: []StatByKey{}, ByModel: []StatByModel{}, ByEndpoint: []StatByEndpoint{},
 	}
-	baseWhere := `WHERE created_at >= ? AND created_at <= ? AND status <> 'pending'`
-	if err := s.db.QueryRowContext(ctx, `SELECT `+statValueSelect+` FROM requests `+baseWhere, fromMS, toMS).Scan(
-		&res.Totals.Requests, &res.Totals.Success, &res.Totals.Failed, &res.Totals.PromptTokens, &res.Totals.CompletionTokens,
-		&res.Totals.TotalTokens, &res.Totals.CachedTokens, &res.Totals.CacheWriteTokens, &res.Totals.Images); err != nil {
+	baseWhere := `WHERE r.created_at >= ? AND r.created_at <= ? AND r.status <> 'pending'`
+	if err := s.db.QueryRowContext(ctx, `SELECT `+statValueSelect("r")+` FROM requests r
+		LEFT JOIN resolved_model_prices p ON p.model = r.external_model `+baseWhere, fromMS, toMS).Scan(
+		statScanDest(&res.Totals)...); err != nil {
 		return nil, err
 	}
 	imported, err := s.importedTotals(ctx, fromMS, toMS)
@@ -98,15 +147,16 @@ func (s *Store) GetStatsSeries(ctx context.Context, fromMS, toMS int64, keys []s
 	}
 	res.Imported = imported
 	addStatValues(&res.Totals, imported)
-	if err := scanStatsGroup(ctx, s, `SELECT r.api_key_id, k.name, `+statValueSelect+`
-		FROM requests r JOIN api_keys k ON k.id = r.api_key_id `+replaceRequestAlias(baseWhere, "r.")+`
+	if err := scanStatsGroup(ctx, s, `SELECT r.api_key_id, k.name, `+statValueSelect("r")+`
+		FROM requests r JOIN api_keys k ON k.id = r.api_key_id
+		LEFT JOIN resolved_model_prices p ON p.model = r.external_model `+baseWhere+`
 		GROUP BY r.api_key_id, k.name ORDER BY COUNT(*) DESC, r.api_key_id ASC`, fromMS, toMS,
 		func(rows *sql.Rows) error {
 			var keyID sql.NullInt64
 			var keyName string
 			var v StatValues
-			if err := rows.Scan(&keyID, &keyName, &v.Requests, &v.Success, &v.Failed, &v.PromptTokens, &v.CompletionTokens,
-				&v.TotalTokens, &v.CachedTokens, &v.CacheWriteTokens, &v.Images); err != nil {
+			dest := append([]any{&keyID, &keyName}, statScanDest(&v)...)
+			if err := rows.Scan(dest...); err != nil {
 				return err
 			}
 			res.ByKey = append(res.ByKey, StatByKey{KeyID: nullableInt(keyID), KeyName: keyName, StatValues: v})
@@ -114,13 +164,15 @@ func (s *Store) GetStatsSeries(ctx context.Context, fromMS, toMS int64, keys []s
 		}); err != nil {
 		return nil, err
 	}
-	if err := scanStatsGroup(ctx, s, `SELECT external_model, endpoint, `+statValueSelect+` FROM requests `+baseWhere+`
-		AND external_model <> '' GROUP BY external_model, endpoint ORDER BY COUNT(*) DESC, external_model ASC`, fromMS, toMS,
+	if err := scanStatsGroup(ctx, s, `SELECT r.external_model, r.endpoint, `+statValueSelect("r")+`
+		FROM requests r LEFT JOIN resolved_model_prices p ON p.model = r.external_model `+baseWhere+`
+		AND r.external_model <> '' GROUP BY r.external_model, r.endpoint
+		ORDER BY COUNT(*) DESC, r.external_model ASC`, fromMS, toMS,
 		func(rows *sql.Rows) error {
 			var model, endpoint string
 			var v StatValues
-			if err := rows.Scan(&model, &endpoint, &v.Requests, &v.Success, &v.Failed, &v.PromptTokens, &v.CompletionTokens,
-				&v.TotalTokens, &v.CachedTokens, &v.CacheWriteTokens, &v.Images); err != nil {
+			dest := append([]any{&model, &endpoint}, statScanDest(&v)...)
+			if err := rows.Scan(dest...); err != nil {
 				return err
 			}
 			res.ByModel = append(res.ByModel, StatByModel{Model: model, Endpoint: endpoint, StatValues: v})
@@ -133,12 +185,14 @@ func (s *Store) GetStatsSeries(ctx context.Context, fromMS, toMS int64, keys []s
 	} else {
 		res.ByModel = mergeImportedByModel(res.ByModel, importedModels)
 	}
-	if err := scanStatsGroup(ctx, s, `SELECT endpoint, `+statValueSelect+` FROM requests `+baseWhere+` GROUP BY endpoint ORDER BY COUNT(*) DESC`, fromMS, toMS,
+	if err := scanStatsGroup(ctx, s, `SELECT r.endpoint, `+statValueSelect("r")+`
+		FROM requests r LEFT JOIN resolved_model_prices p ON p.model = r.external_model `+baseWhere+`
+		GROUP BY r.endpoint ORDER BY COUNT(*) DESC`, fromMS, toMS,
 		func(rows *sql.Rows) error {
 			var endpoint string
 			var v StatValues
-			if err := rows.Scan(&endpoint, &v.Requests, &v.Success, &v.Failed, &v.PromptTokens, &v.CompletionTokens,
-				&v.TotalTokens, &v.CachedTokens, &v.CacheWriteTokens, &v.Images); err != nil {
+			dest := append([]any{&endpoint}, statScanDest(&v)...)
+			if err := rows.Scan(dest...); err != nil {
 				return err
 			}
 			res.ByEndpoint = append(res.ByEndpoint, StatByEndpoint{Endpoint: endpoint, StatValues: v})
@@ -151,6 +205,7 @@ func (s *Store) GetStatsSeries(ctx context.Context, fromMS, toMS int64, keys []s
 	} else {
 		res.ByEndpoint = mergeImportedByEndpoint(res.ByEndpoint, importedEndpoints)
 	}
+	finalizeStatsResult(res)
 	return res, nil
 }
 
@@ -170,29 +225,33 @@ func (s *Store) buildStatSeries(ctx context.Context, fromMS, toMS int64, keys []
 			return nil, err
 		}
 	case StatsGranularityMonth:
-		if err := s.scanGroupedSeries(ctx, fromMS, toMS, `substr(usage_day, 1, 7)`, index, series); err != nil {
+		if err := s.scanGroupedSeries(ctx, fromMS, toMS, `substr(r.usage_day, 1, 7)`, index, series); err != nil {
 			return nil, err
 		}
 	default:
-		if err := s.scanGroupedSeries(ctx, fromMS, toMS, `usage_day`, index, series); err != nil {
+		if err := s.scanGroupedSeries(ctx, fromMS, toMS, `r.usage_day`, index, series); err != nil {
 			return nil, err
 		}
 	}
 	if err := s.scanImportedSeries(ctx, fromMS, toMS, granularity, index, series); err != nil {
 		return nil, err
 	}
+	for i := range series {
+		finalizeStatValues(&series[i].StatValues)
+	}
 	return series, nil
 }
 
 func (s *Store) scanGroupedSeries(ctx context.Context, fromMS, toMS int64, groupExpr string,
 	index map[string]int, series []StatSeries) error {
-	baseWhere := `WHERE created_at >= ? AND created_at <= ? AND status <> 'pending'`
-	return scanStatsGroup(ctx, s, `SELECT `+groupExpr+`, `+statValueSelect+` FROM requests `+baseWhere+` GROUP BY `+groupExpr,
+	baseWhere := `WHERE r.created_at >= ? AND r.created_at <= ? AND r.status <> 'pending'`
+	return scanStatsGroup(ctx, s, `SELECT `+groupExpr+`, `+statValueSelect("r")+`
+		FROM requests r LEFT JOIN resolved_model_prices p ON p.model = r.external_model `+baseWhere+` GROUP BY `+groupExpr,
 		fromMS, toMS, func(rows *sql.Rows) error {
 			var key string
 			var v StatValues
-			if err := rows.Scan(&key, &v.Requests, &v.Success, &v.Failed, &v.PromptTokens, &v.CompletionTokens,
-				&v.TotalTokens, &v.CachedTokens, &v.CacheWriteTokens, &v.Images); err != nil {
+			dest := append([]any{&key}, statScanDest(&v)...)
+			if err := rows.Scan(dest...); err != nil {
 				return err
 			}
 			if idx, ok := index[key]; ok {
@@ -203,9 +262,14 @@ func (s *Store) scanGroupedSeries(ctx context.Context, fromMS, toMS int64, group
 }
 
 func (s *Store) scanHourlySeries(ctx context.Context, fromMS, toMS int64, index map[string]int, series []StatSeries) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT created_at, status, prompt_tokens, completion_tokens,
-		total_tokens, cached_tokens, cache_write_tokens, image_count FROM requests
-		WHERE created_at >= ? AND created_at <= ? AND status <> 'pending'`, fromMS, toMS)
+	rows, err := s.db.QueryContext(ctx, `SELECT r.created_at, r.status, r.prompt_tokens, r.completion_tokens,
+		r.total_tokens, r.cached_tokens, r.cache_write_tokens, r.image_count, r.first_token_ms,
+		(MAX(COALESCE(r.prompt_tokens, 0) - COALESCE(r.cached_tokens, 0), 0) * COALESCE(p.input_per_million, 0)
+		+ COALESCE(r.cached_tokens, 0) * COALESCE(p.cache_read_per_million, 0)
+		+ COALESCE(r.cache_write_tokens, 0) * COALESCE(p.cache_write_per_million, 0)
+		+ COALESCE(r.completion_tokens, 0) * COALESCE(p.output_per_million, 0)) / 1000000.0
+		FROM requests r LEFT JOIN resolved_model_prices p ON p.model = r.external_model
+		WHERE r.created_at >= ? AND r.created_at <= ? AND r.status <> 'pending'`, fromMS, toMS)
 	if err != nil {
 		return err
 	}
@@ -213,8 +277,9 @@ func (s *Store) scanHourlySeries(ctx context.Context, fromMS, toMS int64, index 
 	for rows.Next() {
 		var createdAt int64
 		var status string
-		var prompt, completion, total, cached, cacheWrite, images sql.NullInt64
-		if err := rows.Scan(&createdAt, &status, &prompt, &completion, &total, &cached, &cacheWrite, &images); err != nil {
+		var prompt, completion, total, cached, cacheWrite, images, firstToken sql.NullInt64
+		var cost float64
+		if err := rows.Scan(&createdAt, &status, &prompt, &completion, &total, &cached, &cacheWrite, &images, &firstToken, &cost); err != nil {
 			return err
 		}
 		key := time.UnixMilli(createdAt).In(s.loc).Format("2006-01-02T15:00")
@@ -236,6 +301,11 @@ func (s *Store) scanHourlySeries(ctx context.Context, fromMS, toMS int64, index 
 		addNullableStatValue(&v.CachedTokens, cached)
 		addNullableStatValue(&v.CacheWriteTokens, cacheWrite)
 		addNullableStatValue(&v.Images, images)
+		if firstToken.Valid {
+			v.firstTokenSum += firstToken.Int64
+			v.firstTokenCount++
+		}
+		v.EstimatedCostUSD += cost
 	}
 	return rows.Err()
 }
@@ -277,11 +347,6 @@ func (s *Store) ListStatsYears(ctx context.Context) ([]int, error) {
 		}
 	}
 	return years, rows.Err()
-}
-
-func replaceRequestAlias(where, alias string) string {
-	// All qualified columns used by the group query live in the requests table.
-	return `WHERE r.created_at >= ? AND r.created_at <= ? AND r.status <> 'pending'`
 }
 
 func scanStatsGroup(ctx context.Context, s *Store, query string, fromMS, toMS int64, fn func(*sql.Rows) error) error {

@@ -1542,7 +1542,7 @@ code,
 
 .stat-cards {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 15px;
 }
 
@@ -3396,7 +3396,7 @@ code,
   .topbar-right { justify-content: flex-start; }
   .trust-chip { font-size: 10.5px; }
   .page-head h1 { font-size: 22px; }
-  .stat-cards { grid-template-columns: 1fr; }
+  .stat-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .detail-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .detail-banner { flex-wrap: wrap; }
   .detail-banner-time { width: 100%; margin-left: 0; }
@@ -4676,4 +4676,111 @@ code,
   height: 34px;
   padding: 0 30px 0 10px;
   font-size: 12px;
+}
+
+.pricing-panel .panel-head {
+  flex-wrap: wrap;
+}
+
+.pricing-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.pricing-hint {
+  margin: 0 21px 14px;
+  padding: 10px 12px;
+  border: 1px dashed #dbe4f0;
+  border-radius: 10px;
+  color: #667085;
+  background: #f8fafc;
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.pricing-status {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0 21px 14px;
+}
+
+.pricing-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  padding: 11px 12px;
+  border: 1px solid #e7edf5;
+  border-radius: 12px;
+  background: #fbfcfe;
+}
+
+.pricing-stat span {
+  color: #8a97aa;
+  font-size: 10.8px;
+}
+
+.pricing-stat strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #243246;
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.pricing-stat strong.pricing-ok {
+  color: #067647;
+}
+
+.pricing-stat strong.pricing-failed {
+  color: #b42318;
+}
+
+.pricing-unpriced {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0 21px 18px;
+  color: #667085;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.pricing-unpriced-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.pricing-unpriced code {
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: #f1f5f9;
+  font-size: 10.5px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 900px) {
+  .pricing-status {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .pricing-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .pricing-status {
+    grid-template-columns: 1fr;
+  }
 }
