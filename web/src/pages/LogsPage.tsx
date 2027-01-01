@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ChevronLeft, ChevronRight, Clock, RefreshCw, Search, ScrollText, SlidersHorizontal } from "lucide-react";
 import { api, queryString, type ApiKeyInfo, type LogListResponse, type RequestLog } from "../api";
+import { useCurrency } from "../currency";
 import { Modal } from "../components/Modal";
 import { CopyButton, EmptyState, LoadingBlock, PageHeader, Spinner } from "../components/ui";
 import {
@@ -30,6 +31,7 @@ const emptyFilters: LogFilters = { keyId: "", endpoint: "", status: "", model: "
 const PAGE_SIZE = 20;
 
 export function LogsPage() {
+  const { formatCost } = useCurrency();
   const [draft, setDraft] = useState<LogFilters>(emptyFilters);
   const [applied, setApplied] = useState<LogFilters>(emptyFilters);
   const [keys, setKeys] = useState<ApiKeyInfo[]>([]);
@@ -250,6 +252,7 @@ export function LogsPage() {
                     <th>上游</th>
                     <th>状态</th>
                     <th className="num">用量</th>
+                    <th className="num">费用</th>
                     <th className="num">首 Token</th>
                     <th className="num">耗时</th>
                   </tr>
@@ -279,6 +282,9 @@ export function LogsPage() {
                       </td>
                       <td className="num">
                         <UsageSummary log={log} />
+                      </td>
+                      <td className="num" title={log.estimated_cost_usd > 0 ? formatCost(log.estimated_cost_usd, true) : "参考价估算 · 非账单"}>
+                        {formatCost(log.estimated_cost_usd)}
                       </td>
                       <td className="num" title={log.is_stream ? undefined : "非流式请求"}>
                         {log.is_stream && log.first_token_ms !== undefined ? formatDuration(log.first_token_ms) : "—"}
@@ -340,6 +346,7 @@ function OutcomeBadge({ outcome }: { outcome: string }) {
 }
 
 function RequestDetail({ log }: { log: RequestLog }) {
+  const { formatCost } = useCurrency();
   const usageItems = [
     { label: "输入 Token", value: log.prompt_tokens },
     { label: "输出 Token", value: log.completion_tokens },
@@ -378,6 +385,7 @@ function RequestDetail({ log }: { log: RequestLog }) {
           label="首 Token"
           value={log.is_stream ? formatDuration(log.first_token_ms) : "—（非流式）"}
         />
+        <DetailItem label="估算费用" value={`${formatCost(log.estimated_cost_usd, true)}（参考价估算 · 非账单）`} />
         <DetailItem label="客户端 IP" value={log.client_ip || "—"} mono />
         <DetailItem label="请求 / 响应字节" value={`${formatBytes(log.request_bytes)} / ${formatBytes(log.response_bytes)}`} />
         <DetailItem label="完成时间" value={formatDateTime(log.completed_at)} />

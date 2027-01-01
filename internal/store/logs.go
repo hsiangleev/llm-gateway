@@ -37,6 +37,7 @@ type RequestLog struct {
 	ClientIP              string       `json:"client_ip"`
 	RequestBytes          int64        `json:"request_bytes"`
 	ResponseBytes         int64        `json:"response_bytes"`
+	EstimatedCostUSD      float64      `json:"estimated_cost_usd"`
 	Attempts              []AttemptLog `json:"attempts,omitempty"`
 }
 
@@ -171,7 +172,44 @@ func (s *Store) ListRequests(ctx context.Context, f LogFilter) ([]RequestLog, in
 		}
 		out = append(out, *item)
 	}
-	return out, total, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	_ = rows.Close()
+	if len(out) > 0 {
+		rules, err := s.ListEnabledPricingTimeRules(ctx)
+		if err != nil {
+			return nil, 0, err
+		}
+		placeholders := strings.TrimRight(strings.Repeat("?,", len(out)), ",")
+		costArgs := make([]any, len(out))
+		for i := range out {
+			costArgs[i] = out[i].ID
+		}
+		costRows, err := s.db.QueryContext(ctx, `SELECT r.id, `+costRowExpression("r", "r.external_model", rules)+`
+			FROM requests r LEFT JOIN resolved_model_prices p ON p.model = r.external_model
+			WHERE r.id IN (`+placeholders+`)`, costArgs...)
+		if err != nil {
+			return nil, 0, err
+		}
+		defer costRows.Close()
+		costs := make(map[int64]float64, len(out))
+		for costRows.Next() {
+			var id int64
+			var cost float64
+			if err := costRows.Scan(&id, &cost); err != nil {
+				return nil, 0, err
+			}
+			costs[id] = cost
+		}
+		if err := costRows.Err(); err != nil {
+			return nil, 0, err
+		}
+		for i := range out {
+			out[i].EstimatedCostUSD = costs[out[i].ID]
+		}
+	}
+	return out, total, nil
 }
 
 func scanRequest(row Scanner) (*RequestLog, error) {
@@ -205,6 +243,15 @@ func (s *Store) GetRequest(ctx context.Context, id int64) (*RequestLog, error) {
 		FROM requests WHERE id = ?`, id)
 	r, err := scanRequest(row)
 	if err != nil {
+		return nil, err
+	}
+	rules, err := s.ListEnabledPricingTimeRules(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT `+costRowExpression("r", "r.external_model", rules)+`
+		FROM requests r LEFT JOIN resolved_model_prices p ON p.model = r.external_model
+		WHERE r.id = ?`, id).Scan(&r.EstimatedCostUSD); err != nil {
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT id, request_id, attempt_no, channel_id, channel_name, upstream_model, priority,

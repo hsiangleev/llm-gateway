@@ -410,6 +410,20 @@ func TestPricingTimeRuleCost(t *testing.T) {
 	if math.Abs(stats.Totals.EstimatedCostUSD-(want+0.0005625)) > 1e-9 {
 		t.Fatalf("combined cost = %.9f, want %.9f", stats.Totals.EstimatedCostUSD, want+0.0005625)
 	}
+	logs, totalLogs, err := s.ListRequests(ctx, LogFilter{RequestID: "req-off"})
+	if err != nil || totalLogs != 1 || len(logs) != 1 {
+		t.Fatalf("list req-off logs=%+v total=%d err=%v", logs, totalLogs, err)
+	}
+	if math.Abs(logs[0].EstimatedCostUSD-0.0005625) > 1e-9 {
+		t.Fatalf("request log cost = %.9f, want 0.0005625", logs[0].EstimatedCostUSD)
+	}
+	detail, err := s.GetRequest(ctx, logs[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if math.Abs(detail.EstimatedCostUSD-0.0005625) > 1e-9 {
+		t.Fatalf("request detail cost = %.9f, want 0.0005625", detail.EstimatedCostUSD)
+	}
 
 	// Statutory holiday rule and adjusted-workday handling.
 	for _, rule := range []PricingTimeRule{

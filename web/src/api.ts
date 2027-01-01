@@ -105,6 +105,7 @@ export interface RequestLog {
   client_ip: string;
   request_bytes: number;
   response_bytes: number;
+  estimated_cost_usd: number;
   attempts?: AttemptLog[];
 }
 
