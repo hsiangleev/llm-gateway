@@ -29,6 +29,7 @@ import {
 import { useAuth } from "../auth";
 import { ConfirmDialog, Modal } from "../components/Modal";
 import { RecoveryCodesPanel } from "../components/RecoveryCodes";
+import { UsageImportPanel } from "../components/UsageImportPanel";
 import { CopyButton, EmptyState, PageHeader, Spinner } from "../components/ui";
 import { errorMessage, formatDateTime, formatRemaining, shortUserAgent } from "../utils";
 import { useToast } from "../toast";
@@ -150,7 +151,7 @@ export function SettingsPage() {
     <div className="page">
       <PageHeader
         title="设置"
-        description="管理管理员密码、TOTP、通行密钥、恢复码和登录设备。所有操作都受当前 12 小时管理会话保护。"
+        description="管理管理员密码、TOTP、通行密钥、恢复码、登录设备和历史用量导入。所有操作都受当前 12 小时管理会话保护。"
       />
 
       {state?.recovery_login && (
@@ -434,6 +435,8 @@ export function SettingsPage() {
           </div>
         )}
       </section>
+
+      <UsageImportPanel />
 
       {passwordOpen && <ChangePasswordModal onClose={() => setPasswordOpen(false)} />}
       {regenOpen && <RegenerateRecoveryModal onClose={() => setRegenOpen(false)} />}

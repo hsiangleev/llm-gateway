@@ -225,6 +225,13 @@ export function DashboardPage() {
         </div>
       </div>
 
+      {stats?.imported && stats.imported.requests > 0 && (
+        <div className="imported-usage-note">
+          <Database size={15} />
+          当前范围包含历史导入用量：{formatNumber(stats.imported.requests)} 次请求 · {formatTokenCount(stats.imported.total_tokens)} tokens（不写入请求记录，按成功请求计入）
+        </div>
+      )}
+
       {loading && !stats ? (
         <div className="loading-screen">
           <Spinner size={26} />

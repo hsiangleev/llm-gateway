@@ -150,6 +150,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/logs/{id}", s.active(s.handleLogDetail))
 	mux.Handle("GET /api/stats", s.active(s.handleStats))
 	mux.Handle("GET /api/stats/calendar", s.active(s.handleStatsCalendar))
+	mux.Handle("GET /api/usage-imports", s.active(s.handleUsageImportsList))
+	mux.Handle("POST /api/usage-imports/usage-badge", s.active(s.handleUsageImportCreate))
+	mux.Handle("DELETE /api/usage-imports/{id}", s.active(s.handleUsageImportDelete))
 	mux.Handle("GET /api/playground/image", s.active(s.handlePlaygroundImage))
 
 	mux.HandleFunc("/", s.handleStatic)

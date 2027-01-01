@@ -150,6 +150,7 @@ export interface StatsResult {
   granularity: "hour" | "day" | "month";
   year?: number;
   totals: StatValues;
+  imported?: StatValues;
   series: StatSeries[];
   by_key: StatByKey[];
   by_model: StatByModel[];
@@ -163,6 +164,27 @@ export interface CalendarStatsResult {
   end?: string;
   available_years: number[];
   series: StatSeries[];
+}
+
+export interface UsageImportBatch {
+  id: number;
+  format: string;
+  filename: string;
+  device: string;
+  label: string;
+  instance_id: string;
+  generated_at: number;
+  rows_count: number;
+  requests: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  cached_tokens: number;
+  cache_write_tokens: number;
+  start_day: string;
+  end_day: string;
+  imported_at: number;
+  buckets_count: number;
 }
 
 export interface TrustedDevice {
@@ -209,6 +231,8 @@ export class ApiError extends Error {
 interface RequestOptions {
   method?: string;
   body?: unknown;
+  rawBody?: BodyInit;
+  headers?: Record<string, string>;
   authEvent?: boolean;
 }
 
@@ -222,10 +246,12 @@ const PUBLIC_AUTH_PATHS = new Set([
 ]);
 
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = "GET", body, authEvent = true } = options;
-  const headers: HeadersInit = { Accept: "application/json" };
+  const { method = "GET", body, rawBody, authEvent = true } = options;
+  const headers: Record<string, string> = { Accept: "application/json", ...(options.headers ?? {}) };
   const init: RequestInit = { method, credentials: "same-origin", headers };
-  if (body !== undefined) {
+  if (rawBody !== undefined) {
+    init.body = rawBody;
+  } else if (body !== undefined) {
     headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(body);
   }
@@ -294,6 +320,14 @@ export const api = {
   },
   delete<T>(path: string, authEvent = true): Promise<T> {
     return request<T>(path, { method: "DELETE", authEvent });
+  },
+  uploadZip<T>(path: string, file: Blob): Promise<T> {
+    return request<T>(path, {
+      method: "POST",
+      rawBody: file,
+      headers: { "Content-Type": "application/zip" },
+      authEvent: true,
+    });
   },
 };
 

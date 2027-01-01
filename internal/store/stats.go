@@ -52,6 +52,7 @@ type StatsResult struct {
 	Granularity string           `json:"granularity"`
 	Year        int              `json:"year,omitempty"`
 	Totals      StatValues       `json:"totals"`
+	Imported    StatValues       `json:"imported"`
 	Series      []StatSeries     `json:"series"`
 	ByKey       []StatByKey      `json:"by_key"`
 	ByModel     []StatByModel    `json:"by_model"`
@@ -91,6 +92,12 @@ func (s *Store) GetStatsSeries(ctx context.Context, fromMS, toMS int64, keys []s
 		&res.Totals.TotalTokens, &res.Totals.CachedTokens, &res.Totals.CacheWriteTokens, &res.Totals.Images); err != nil {
 		return nil, err
 	}
+	imported, err := s.importedTotals(ctx, fromMS, toMS)
+	if err != nil {
+		return nil, err
+	}
+	res.Imported = imported
+	addStatValues(&res.Totals, imported)
 	if err := scanStatsGroup(ctx, s, `SELECT r.api_key_id, k.name, `+statValueSelect+`
 		FROM requests r JOIN api_keys k ON k.id = r.api_key_id `+replaceRequestAlias(baseWhere, "r.")+`
 		GROUP BY r.api_key_id, k.name ORDER BY COUNT(*) DESC, r.api_key_id ASC`, fromMS, toMS,
@@ -121,6 +128,11 @@ func (s *Store) GetStatsSeries(ctx context.Context, fromMS, toMS int64, keys []s
 		}); err != nil {
 		return nil, err
 	}
+	if importedModels, err := s.importedByModel(ctx, fromMS, toMS); err != nil {
+		return nil, err
+	} else {
+		res.ByModel = mergeImportedByModel(res.ByModel, importedModels)
+	}
 	if err := scanStatsGroup(ctx, s, `SELECT endpoint, `+statValueSelect+` FROM requests `+baseWhere+` GROUP BY endpoint ORDER BY COUNT(*) DESC`, fromMS, toMS,
 		func(rows *sql.Rows) error {
 			var endpoint string
@@ -133,6 +145,11 @@ func (s *Store) GetStatsSeries(ctx context.Context, fromMS, toMS int64, keys []s
 			return nil
 		}); err != nil {
 		return nil, err
+	}
+	if importedEndpoints, err := s.importedByEndpoint(ctx, fromMS, toMS); err != nil {
+		return nil, err
+	} else {
+		res.ByEndpoint = mergeImportedByEndpoint(res.ByEndpoint, importedEndpoints)
 	}
 	return res, nil
 }
@@ -160,6 +177,9 @@ func (s *Store) buildStatSeries(ctx context.Context, fromMS, toMS int64, keys []
 		if err := s.scanGroupedSeries(ctx, fromMS, toMS, `usage_day`, index, series); err != nil {
 			return nil, err
 		}
+	}
+	if err := s.scanImportedSeries(ctx, fromMS, toMS, granularity, index, series); err != nil {
+		return nil, err
 	}
 	return series, nil
 }
@@ -232,10 +252,16 @@ func (s *Store) GetCalendarSeries(ctx context.Context, fromMS, toMS int64, days 
 	return s.buildStatSeries(ctx, fromMS, toMS, days, StatsGranularityDay)
 }
 
-// ListStatsYears returns the calendar years that have completed requests.
+// ListStatsYears returns the calendar years that have completed requests or
+// imported usage rows.
 func (s *Store) ListStatsYears(ctx context.Context) ([]int, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT CAST(substr(usage_day, 1, 4) AS INTEGER) AS year
-		FROM requests WHERE status <> 'pending' AND length(usage_day) = 10 ORDER BY year DESC`)
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT year FROM (
+		SELECT CAST(substr(usage_day, 1, 4) AS INTEGER) AS year
+		FROM requests WHERE status <> 'pending' AND length(usage_day) = 10
+		UNION
+		SELECT CAST(substr(day, 1, 4) AS INTEGER) AS year
+		FROM usage_import_hourly WHERE length(day) = 10
+	) WHERE year >= 1970 ORDER BY year DESC`)
 	if err != nil {
 		return nil, err
 	}
