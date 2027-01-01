@@ -89,6 +89,7 @@ type parsedUsageImport struct {
 	CacheWriteTokens int64
 	StartDay         string
 	EndDay           string
+	DayRows          map[string]int64
 	Buckets          []store.UsageImportBucket
 }
 
@@ -130,16 +131,6 @@ func (s *Server) handleUsageImportCreate(w http.ResponseWriter, r *http.Request,
 	}
 	hashBytes := sha256.Sum256(body)
 	hash := hex.EncodeToString(hashBytes[:])
-	existing, err := s.store.FindUsageImportByHash(r.Context(), hash)
-	if err != nil {
-		writeServerError(w, err)
-		return
-	}
-	if existing != nil {
-		writeError(w, http.StatusConflict, "duplicate_usage_import",
-			fmt.Sprintf("这个压缩包已经导入过（批次 #%d）；如需重新导入，请先删除原批次", existing.ID))
-		return
-	}
 	parsed, err := parseUsageBadgeArchive(body, s.cfg.Timezone)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_usage_import", err.Error())
@@ -166,10 +157,10 @@ func (s *Server) handleUsageImportCreate(w http.ResponseWriter, r *http.Request,
 		StartDay:         parsed.StartDay,
 		EndDay:           parsed.EndDay,
 		SourceHash:       hash,
-	}, parsed.Buckets)
+	}, parsed.Buckets, parsed.DayRows)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
-			writeError(w, http.StatusConflict, "duplicate_usage_import", "这个压缩包已经导入过")
+			writeError(w, http.StatusConflict, "usage_import_conflict", "导入数据与现有批次冲突")
 			return
 		}
 		writeServerError(w, err)
@@ -243,6 +234,7 @@ func parseUsageBadgeArchive(data []byte, loc *time.Location) (*parsedUsageImport
 	}
 	result := &parsedUsageImport{
 		Device: index.Device, Label: index.Label, InstanceID: index.InstanceID, GeneratedAt: index.GeneratedAt,
+		DayRows: make(map[string]int64),
 	}
 	chunkKeys := make([]string, 0, len(index.Chunks))
 	for key := range index.Chunks {
@@ -375,6 +367,7 @@ func parseUsageBadgeChunk(raw []byte, loc *time.Location, buckets map[usageBucke
 		}
 		day := dayTime.Format("2006-01-02")
 		rows++
+		result.DayRows[day]++
 		if result.StartDay == "" || day < result.StartDay {
 			result.StartDay = day
 		}

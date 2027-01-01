@@ -135,9 +135,6 @@ func TestUsageBadgeImportStatsAndDelete(t *testing.T) {
 		imported.StartDay != day || imported.EndDay != day || imported.GeneratedAt != 1700000000000 {
 		t.Fatalf("unexpected import metadata: %+v", imported)
 	}
-	if status, data, _ := f.do(http.MethodPost, "/api/usage-imports/usage-badge?filename=test.zip", archive, "application/zip", nil); status != http.StatusConflict || testErrorCode(t, data) != "duplicate_usage_import" {
-		t.Fatalf("duplicate import: status=%d body=%s", status, data)
-	}
 	list := decodeBody[struct {
 		Items []store.UsageImport `json:"items"`
 	}](t, func() []byte {
@@ -267,5 +264,115 @@ func TestUsageBadgeImportStatsAndDelete(t *testing.T) {
 	status, _, _ = f.do(http.MethodDelete, fmt.Sprintf("/api/usage-imports/%d", imported.ID), nil, "", nil)
 	if status != http.StatusNotFound {
 		t.Fatalf("second delete status %d, want 404", status)
+	}
+}
+
+func testSingleRouteRows(day, session string, requests, input, cacheRead, output int64) []usageBadgeRow {
+	return []usageBadgeRow{{
+		Date:      day,
+		SessionID: session,
+		Routes: map[string]usageBadgeRoute{
+			"p1|model-x": {Provider: "p1", Model: "model-x", Input: input, CacheRead: cacheRead, Output: output,
+				Requests: requests, Hourly: testHourlyBucket(input, cacheRead, output, requests)},
+		},
+	}}
+}
+
+func TestUsageBadgeImportOverwritesSameDays(t *testing.T) {
+	f := newTestFixture(t, nil)
+	f.initialAdminSetup()
+	now := time.Now().In(f.cfg.Timezone)
+	day1 := now.Format("2006-01-02")
+	day2 := now.AddDate(0, 0, -1).Format("2006-01-02")
+
+	upload := func(name string, body []byte) store.UsageImport {
+		t.Helper()
+		status, data, _ := f.do(http.MethodPost, "/api/usage-imports/usage-badge?filename="+name, body, "application/zip", nil)
+		if status != http.StatusCreated {
+			t.Fatalf("upload %s status %d: %s", name, status, data)
+		}
+		return decodeBody[usageImportTestResponse](t, data).Import
+	}
+	list := func() []store.UsageImport {
+		t.Helper()
+		status, data, _ := f.do(http.MethodGet, "/api/usage-imports", nil, "", nil)
+		if status != http.StatusOK {
+			t.Fatalf("list status %d: %s", status, data)
+		}
+		return decodeBody[struct {
+			Items []store.UsageImport `json:"items"`
+		}](t, data).Items
+	}
+	totals := func() store.StatValues {
+		t.Helper()
+		status, data, _ := f.do(http.MethodGet, "/api/stats?days=7", nil, "", nil)
+		if status != http.StatusOK {
+			t.Fatalf("stats status %d: %s", status, data)
+		}
+		return decodeBody[store.StatsResult](t, data).Totals
+	}
+
+	archive1 := buildUsageBadgeZip(t, day1, append(
+		testSingleRouteRows(day1, "s1", 2, 100, 1000, 50),
+		testSingleRouteRows(day2, "s2", 3, 200, 2000, 60)...,
+	))
+	first := upload("a1.zip", archive1)
+	if first.RowsCount != 2 || first.Requests != 5 {
+		t.Fatalf("unexpected first batch: %+v", first)
+	}
+	if got := totals(); got.Requests != 5 || got.TotalTokens != 3410 {
+		t.Fatalf("unexpected totals after a1: %+v", got)
+	}
+
+	// A new archive covering only day1 replaces day1 and keeps day2 from a1.
+	archive2 := buildUsageBadgeZip(t, day1, testSingleRouteRows(day1, "s3", 1, 10, 100, 5))
+	second := upload("a2.zip", archive2)
+	if second.RowsCount != 1 || second.Requests != 1 {
+		t.Fatalf("unexpected second batch: %+v", second)
+	}
+	if got := totals(); got.Requests != 4 || got.TotalTokens != 2375 {
+		t.Fatalf("unexpected totals after a2: %+v", got)
+	}
+	items := list()
+	if len(items) != 2 {
+		t.Fatalf("expected 2 batches after partial overwrite, got %+v", items)
+	}
+	var kept, replaced *store.UsageImport
+	for i := range items {
+		switch items[i].Filename {
+		case "a1.zip":
+			kept = &items[i]
+		case "a2.zip":
+			replaced = &items[i]
+		}
+	}
+	if kept == nil || replaced == nil || kept.RowsCount != 1 || kept.Requests != 3 || kept.StartDay != day2 || kept.EndDay != day2 {
+		t.Fatalf("partially overwritten batch metadata is wrong: %+v", items)
+	}
+
+	// Re-uploading the exact same archive must replace its own days, not double them.
+	third := upload("a2.zip", archive2)
+	if third.ID == second.ID {
+		t.Fatalf("expected same-day batch to be replaced")
+	}
+	if got := totals(); got.Requests != 4 || got.TotalTokens != 2375 {
+		t.Fatalf("unexpected totals after duplicate archive re-upload: %+v", got)
+	}
+	if items := list(); len(items) != 2 {
+		t.Fatalf("expected 2 batches after same archive re-upload, got %+v", items)
+	}
+
+	// A third archive covering both days replaces both older batches entirely.
+	archive3 := buildUsageBadgeZip(t, day1, append(
+		testSingleRouteRows(day1, "s4", 1, 10, 100, 5),
+		testSingleRouteRows(day2, "s5", 4, 400, 4000, 70)...,
+	))
+	upload("a3.zip", archive3)
+	if got := totals(); got.Requests != 5 || got.TotalTokens != 4585 {
+		t.Fatalf("unexpected totals after full overwrite: %+v", got)
+	}
+	items = list()
+	if len(items) != 1 || items[0].Filename != "a3.zip" || items[0].RowsCount != 2 || items[0].Requests != 5 {
+		t.Fatalf("expected only a3 batch after full overwrite, got %+v", items)
 	}
 }

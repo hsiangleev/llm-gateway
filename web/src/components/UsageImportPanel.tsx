@@ -111,7 +111,7 @@ export function UsageImportPanel() {
         </div>
       </div>
       <div className="usage-import-hint">
-        导入的记录按模型合并展示，不区分 provider，也不会写入请求记录；不会与网关已经记录的请求自动去重。源数据没有失败状态，导入的请求会按成功计入总数。重复上传同一个压缩包会被拒绝，如需重新导入请先删除原批次。
+        导入的记录按模型合并展示，不区分 provider，也不会写入请求记录；不会与网关已经记录的请求自动去重。同一个日期再次导入会按天覆盖旧的导入数据，不会重复累计；源数据没有失败状态，导入的请求会按成功计入总数。
       </div>
       {error && (
         <div className="notice notice-danger inline-error">
